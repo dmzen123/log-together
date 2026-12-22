@@ -102,9 +102,10 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
     CHECK ((count_is_unknown = 1 AND count_value IS NULL) OR
-           (count_is_unknown = 0 AND count_value > 0)),
+           (count_is_unknown = 0 AND count_value IS NOT NULL AND count_value > 0)),
     CHECK ((latitude IS NULL AND longitude IS NULL) OR
-           (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
+           (latitude IS NOT NULL AND longitude IS NOT NULL AND
+            latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
   )`,
 
   `CREATE TABLE IF NOT EXISTS observation_history (
