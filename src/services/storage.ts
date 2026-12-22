@@ -564,7 +564,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           project.description ?? '',
           project.status === '已完成' ? '已完成' : '進行中',
           project.createdAt || now,
-          now,
+          project.createdAt || now,
         ],
       )
 
@@ -591,7 +591,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
             project.id,
             userId,
             userId === 'local-user' ? 'creator' : 'member',
-            now,
+            project.createdAt || now,
             memberIndex,
           ],
         )
@@ -601,7 +601,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
         await nativeRun(
           `INSERT INTO zones (id, project_id, name, sort_order, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
-          [zone.id, project.id, zone.name, zone.sortOrder ?? 0, now, now],
+          [zone.id, project.id, zone.name, zone.sortOrder ?? 0, project.createdAt || now, project.createdAt || now],
         )
       }
 
@@ -695,6 +695,12 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
 export async function loadAppData(): Promise<AppData> {
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
+    const metaTableRows = await nativeQuery(
+      "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table' AND name = 'app_meta'",
+    )
+    if (metaTableRows[0]?.table_count !== 1) {
+      throw new Error('Local database metadata is unavailable; saved data was not replaced')
+    }
     const metaRows = await nativeQuery(
       "SELECT value FROM app_meta WHERE key = 'normalized_data_ready'",
     )
