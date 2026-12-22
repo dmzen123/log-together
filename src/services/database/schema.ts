@@ -252,3 +252,18 @@ export const LOCAL_DATABASE_PRAGMAS: readonly string[] = [
   'PRAGMA foreign_keys = ON',
   'PRAGMA journal_mode = WAL',
 ]
+
+
+/** Initial selectable values; historical observations keep their own snapshots. */
+export const LOCAL_DATABASE_SEED: readonly string[] = [
+  ...['森林', '草生地', '農地', '水域', '建成環境', '其他'].map(
+    (label, index) =>
+      `INSERT OR IGNORE INTO habitat_options (id, label, is_active, sort_order, updated_at)
+       VALUES ('default-habitat-${index + 1}', '${label}', 1, ${index}, CURRENT_TIMESTAMP)`,
+  ),
+  ...['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'].map(
+    (label, index) =>
+      `INSERT OR IGNORE INTO behavior_options (id, label, is_active, sort_order, updated_at)
+       VALUES ('default-behavior-${index + 1}', '${label}', 1, ${index}, CURRENT_TIMESTAMP)`,
+  ),
+]
