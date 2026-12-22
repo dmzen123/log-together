@@ -65,6 +65,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     membership_role TEXT NOT NULL DEFAULT 'member'
       CHECK (membership_role IN ('creator', 'member')),
     joined_at TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     removed_at TEXT,
     PRIMARY KEY (project_id, user_id)
   )`,
