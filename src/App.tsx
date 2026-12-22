@@ -14,6 +14,7 @@ const nowTime = () => new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', 
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const [dataReady, setDataReady] = useState(false)
+  const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -36,14 +37,15 @@ function App() {
       setDataReady(true)
     }).catch(() => {
       if (!active) return
-      setNotice('讀取本機資料失敗，請勿清除瀏覽器資料')
+      setNotice('讀取本機資料失敗，為避免覆蓋原始資料，已暫停自動保存；請勿清除瀏覽器資料')
+      setDataLoadFailed(true)
       setDataReady(true)
     })
     return () => { active = false }
   }, [])
 
   useEffect(() => {
-    if (!dataReady) return
+    if (!dataReady || dataLoadFailed) return
     saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady])
   const projects = data.projects
