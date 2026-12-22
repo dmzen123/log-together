@@ -34,7 +34,7 @@ export type RecordHistory = {
   after: Omit<SurveyRecord, 'deletedAt'>
 }
 export type AppData = {
-  version: 2
+  version: 3
   projects: Project[]
   records: SurveyRecord[]
   recordHistory: RecordHistory[]
@@ -42,10 +42,21 @@ export type AppData = {
   behaviors: string[]
 }
 
-const STORAGE_KEY = 'log-together-local-v1'
+/**
+ * Storage boundary for LOG TOGETHER.
+ * The UI calls loadAppData/saveAppData and does not know which local adapter is used.
+ * Browser builds use IndexedDB. A native encrypted SQLite adapter will be added
+ * separately before this app is used for production field data.
+ */
+const DATABASE_NAME = 'log-together-local'
+const DATABASE_VERSION = 1
+const OBJECT_STORE = 'app'
+const DATA_KEY = 'workspace'
+const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
+
 const defaultData: AppData = {
-  version: 2,
+  version: 3,
   projects: [],
   records: [],
   recordHistory: [],
@@ -53,29 +64,112 @@ const defaultData: AppData = {
   behaviors: ['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'],
 }
 
-export function loadAppData(): AppData {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return defaultData
-    const parsed = JSON.parse(raw) as Partial<AppData> & { version?: number }
-    if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.records)) return defaultData
-    const cutoff = Date.now() - DELETED_RETENTION_MS
-    const records = parsed.records.filter(record => !record.deletedAt || new Date(record.deletedAt).getTime() >= cutoff)
-    return {
-      version: 2,
-      projects: parsed.projects,
-      records,
-      recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
-      habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : defaultData.habitats,
-      behaviors: Array.isArray(parsed.behaviors) && parsed.behaviors.length ? parsed.behaviors : defaultData.behaviors,
-    }
-  } catch {
-    return defaultData
+export function createEmptyAppData(): AppData {
+  return structuredClone(defaultData)
+}
+
+function normalizeAppData(value: unknown): AppData {
+  if (!value || typeof value !== 'object') return createEmptyAppData()
+  const parsed = value as Partial<AppData>
+  if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.records)) return createEmptyAppData()
+  const cutoff = Date.now() - DELETED_RETENTION_MS
+  const records = parsed.records.filter(record => {
+    if (!record.deletedAt) return true
+    const deletedTime = new Date(record.deletedAt).getTime()
+    return Number.isFinite(deletedTime) && deletedTime >= cutoff
+  })
+  return {
+    version: 3,
+    projects: parsed.projects,
+    records,
+    recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
+    habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
+    behaviors: Array.isArray(parsed.behaviors) && parsed.behaviors.length ? parsed.behaviors : [...defaultData.behaviors],
   }
 }
 
-export function saveAppData(data: AppData): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is unavailable'))
+      return
+    }
+    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(OBJECT_STORE)) db.createObjectStore(OBJECT_STORE)
+    }
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new Error('Unable to open local database'))
+    request.onblocked = () => reject(new Error('Local database upgrade is blocked'))
+  })
+}
+
+async function readFromIndexedDB(): Promise<AppData | null> {
+  const db = await openDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readonly')
+      const request = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
+      request.onsuccess = () => resolve(request.result ? normalizeAppData(request.result) : null)
+      request.onerror = () => reject(request.error ?? new Error('Unable to read local data'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Local read transaction aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function writeToIndexedDB(data: AppData): Promise<void> {
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readwrite')
+      transaction.objectStore(OBJECT_STORE).put(data, DATA_KEY)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local data'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Local write transaction aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+function readLegacyLocalStorage(): AppData | null {
+  try {
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
+    return raw ? normalizeAppData(JSON.parse(raw)) : null
+  } catch {
+    return null
+  }
+}
+
+export async function loadAppData(): Promise<AppData> {
+  try {
+    const saved = await readFromIndexedDB()
+    if (saved) return saved
+
+    // One-time migration: copy the existing localStorage data into IndexedDB.
+    // The original key is deliberately retained as a recovery copy.
+    const legacy = readLegacyLocalStorage()
+    const initial = legacy ?? createEmptyAppData()
+    await writeToIndexedDB(initial)
+    return initial
+  } catch {
+    // Safe fallback for browsers where IndexedDB is unavailable or disabled.
+    return readLegacyLocalStorage() ?? createEmptyAppData()
+  }
+}
+
+export async function saveAppData(data: AppData): Promise<void> {
+  const normalized = normalizeAppData(data)
+  try {
+    await writeToIndexedDB(normalized)
+  } catch {
+    // Keep the previous browser-storage behavior as a fallback.
+    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(normalized))
+  }
 }
 
 export function createId(): string {
