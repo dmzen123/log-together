@@ -1,6 +1,7 @@
 import {
   LOCAL_DATABASE_PRAGMAS,
   LOCAL_DATABASE_SCHEMA,
+  LOCAL_DATABASE_SEED,
   LOCAL_DATABASE_VERSION,
 } from './schema'
 
@@ -29,6 +30,9 @@ export async function applyLocalDatabaseSchema(
   await database.execute('BEGIN IMMEDIATE TRANSACTION')
   try {
     for (const statement of LOCAL_DATABASE_SCHEMA) {
+      await database.execute(statement)
+    }
+    for (const statement of LOCAL_DATABASE_SEED) {
       await database.execute(statement)
     }
 
