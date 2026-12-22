@@ -280,6 +280,59 @@ async function initializeNativeDatabase(): Promise<void> {
   await nativeDatabaseReady
 }
 
+async function nativeQuery(
+  statement: string,
+  values: SqlValue[] = [],
+): Promise<Record<string, unknown>[]> {
+  const result = await nativeSQLite.query({
+    database: LOCAL_DATABASE_NAME,
+    statement,
+    values,
+    readonly: false,
+  })
+  assertNativeSQLiteSuccess(result, 'Reading native local data')
+  if (!Array.isArray(result.values)) {
+    throw new Error('Native local database returned an invalid query result')
+  }
+  return result.values
+}
+
+async function nativeRun(statement: string, values: SqlValue[] = []): Promise<void> {
+  const result = await nativeSQLite.run({
+    database: LOCAL_DATABASE_NAME,
+    statement,
+    values,
+    transaction: false,
+    readonly: false,
+  })
+  assertNativeSQLiteSuccess(result, 'Writing native local data')
+}
+
+async function nativeExecute(statement: string): Promise<void> {
+  const result = await nativeSQLite.execute({
+    database: LOCAL_DATABASE_NAME,
+    statements: statement,
+    transaction: false,
+    readonly: false,
+  })
+  assertNativeSQLiteSuccess(result, 'Updating native local database')
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function parseHistorySnapshot(value: unknown): Omit<SurveyRecord, 'deletedAt'> {
+  if (typeof value !== 'string') throw new Error('Record history snapshot is missing')
+  const parsed: unknown = JSON.parse(value)
+  if (!parsed || typeof parsed !== 'object') throw new Error('Record history snapshot is invalid')
+  return parsed as Omit<SurveyRecord, 'deletedAt'>
+}
+
 async function readNativeSnapshot(): Promise<AppData | null> {
   const countRows = await nativeQuery('SELECT COUNT(*) AS row_count FROM app_state')
   const rowCount = countRows[0]?.row_count
