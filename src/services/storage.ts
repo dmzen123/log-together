@@ -54,6 +54,7 @@ const OBJECT_STORE = 'app'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
+let activeAdapter: 'indexeddb' | 'localstorage' | null = null
 
 const defaultData: AppData = {
   version: 3,
@@ -147,29 +148,37 @@ function readLegacyLocalStorage(): AppData | null {
 export async function loadAppData(): Promise<AppData> {
   try {
     const saved = await readFromIndexedDB()
-    if (saved) return saved
+    if (saved) {
+      activeAdapter = 'indexeddb'
+      return saved
+    }
 
     // One-time migration: copy the existing localStorage data into IndexedDB.
     // The original key is deliberately retained as a recovery copy.
     const legacy = readLegacyLocalStorage()
     const initial = legacy ?? createEmptyAppData()
     await writeToIndexedDB(initial)
+    activeAdapter = 'indexeddb'
     return initial
   } catch {
-    // Safe fallback for browsers where IndexedDB is unavailable or disabled.
+    // Select one adapter for this session so a failed IndexedDB write can
+    // never silently create two divergent copies of the same workspace.
+    activeAdapter = 'localstorage'
     return readLegacyLocalStorage() ?? createEmptyAppData()
   }
 }
 
 export async function saveAppData(data: AppData): Promise<void> {
   const normalized = normalizeAppData(data)
-  try {
-    await writeToIndexedDB(normalized)
-  } catch {
-    // Keep the previous browser-storage behavior as a fallback.
+  if (activeAdapter === 'localstorage') {
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
     localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(normalized))
+    return
   }
+  if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
+  // If IndexedDB fails after initialization, surface the error rather than
+  // silently writing to a second store that may be stale on the next launch.
+  await writeToIndexedDB(normalized)
 }
 
 export function createId(): string {
