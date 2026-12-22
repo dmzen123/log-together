@@ -1,3 +1,7 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { applyLocalDatabaseSchema } from './database/migrations'
+import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
+
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number }
 export type Project = {
@@ -42,19 +46,54 @@ export type AppData = {
   behaviors: string[]
 }
 
+type SqlValue = string | number | null
+type NativeSQLitePlugin = {
+  isSecretStored(): Promise<{ result: boolean }>
+  setEncryptionSecret(options: { passphrase: string }): Promise<void>
+  createConnection(options: {
+    database: string
+    encrypted: boolean
+    mode: string
+    version: number
+    readonly: boolean
+  }): Promise<void>
+  open(options: { database: string; readonly: boolean }): Promise<void>
+  execute(options: {
+    database: string
+    statements: string
+    transaction: boolean
+    readonly: boolean
+  }): Promise<unknown>
+  query(options: {
+    database: string
+    statement: string
+    values?: SqlValue[]
+    readonly: boolean
+  }): Promise<{ values?: Record<string, unknown>[] }>
+  run(options: {
+    database: string
+    statement: string
+    values?: SqlValue[]
+    transaction: boolean
+    readonly: boolean
+  }): Promise<unknown>
+}
+
+const nativeSQLite = registerPlugin<NativeSQLitePlugin>('CapacitorSQLite')
+
 /**
- * Storage boundary for LOG TOGETHER.
- * The UI calls loadAppData/saveAppData and does not know which local adapter is used.
- * Browser builds use IndexedDB. A native encrypted SQLite adapter will be added
- * separately before this app is used for production field data.
+ * Browser builds use IndexedDB. Native Android/iOS builds use SQLCipher SQLite.
+ * The native app-state row is a compatibility bridge while the UI is migrated
+ * from its original single AppData object to the normalized relational tables.
  */
-const DATABASE_NAME = 'log-together-local'
-const DATABASE_VERSION = 1
+const BROWSER_DATABASE_NAME = 'log-together-local'
+const BROWSER_DATABASE_VERSION = 1
 const OBJECT_STORE = 'app'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
-let activeAdapter: 'indexeddb' | 'localstorage' | null = null
+let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
+let nativeDatabaseReady: Promise<void> | null = null
 
 const defaultData: AppData = {
   version: 3,
@@ -89,13 +128,13 @@ function normalizeAppData(value: unknown): AppData {
   }
 }
 
-function openDatabase(): Promise<IDBDatabase> {
+function openBrowserDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is unavailable'))
       return
     }
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
+    const request = indexedDB.open(BROWSER_DATABASE_NAME, BROWSER_DATABASE_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(OBJECT_STORE)) db.createObjectStore(OBJECT_STORE)
@@ -107,7 +146,7 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 async function readFromIndexedDB(): Promise<AppData | null> {
-  const db = await openDatabase()
+  const db = await openBrowserDatabase()
   try {
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction(OBJECT_STORE, 'readonly')
@@ -122,7 +161,7 @@ async function readFromIndexedDB(): Promise<AppData | null> {
 }
 
 async function writeToIndexedDB(data: AppData): Promise<void> {
-  const db = await openDatabase()
+  const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(OBJECT_STORE, 'readwrite')
@@ -146,8 +185,6 @@ function readLegacyLocalStorage(): AppData | null {
   try {
     parsed = JSON.parse(raw)
   } catch {
-    // Never interpret an unreadable legacy backup as an empty workspace.
-    // Keep the original value untouched so it can be recovered manually.
     throw new Error('Legacy local data is not valid JSON; original data was preserved')
   }
 
@@ -163,7 +200,109 @@ function readLegacyLocalStorage(): AppData | null {
   return normalizeAppData(parsed)
 }
 
+function createDatabasePassphrase(): string {
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new Error('Secure random number generation is unavailable; encrypted database was not opened')
+  }
+  const bytes = new Uint8Array(32)
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
+}
+
+async function initializeNativeDatabase(): Promise<void> {
+  if (!nativeDatabaseReady) {
+    nativeDatabaseReady = (async () => {
+      const secret = await nativeSQLite.isSecretStored()
+      if (!secret.result) {
+        // The plugin stores this passphrase in Android Keystore-backed encrypted
+        // preferences or the iOS Keychain; it is never written to app storage.
+        await nativeSQLite.setEncryptionSecret({ passphrase: createDatabasePassphrase() })
+      }
+
+      await nativeSQLite.createConnection({
+        database: LOCAL_DATABASE_NAME,
+        encrypted: true,
+        mode: 'secret',
+        version: LOCAL_DATABASE_VERSION,
+        readonly: false,
+      })
+      await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+      await applyLocalDatabaseSchema({
+        execute: statement =>
+          nativeSQLite.execute({
+            database: LOCAL_DATABASE_NAME,
+            statements: statement,
+            transaction: false,
+            readonly: false,
+          }),
+      })
+    })().catch(error => {
+      nativeDatabaseReady = null
+      throw error
+    })
+  }
+  await nativeDatabaseReady
+}
+
+async function readNativeSnapshot(): Promise<AppData | null> {
+  const result = await nativeSQLite.query({
+    database: LOCAL_DATABASE_NAME,
+    statement: 'SELECT payload_json FROM app_state WHERE id = ?',
+    values: ['workspace'],
+    readonly: false,
+  })
+  const raw = result.values?.[0]?.payload_json
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string') throw new Error('Native local data has an invalid format; original data was preserved')
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('Native local data is not valid JSON; original data was preserved')
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as Partial<AppData>).projects) ||
+    !Array.isArray((parsed as Partial<AppData>).records)
+  ) {
+    throw new Error('Native local data has an unsupported structure; original data was preserved')
+  }
+  return normalizeAppData(parsed)
+}
+
+async function writeNativeSnapshot(data: AppData): Promise<void> {
+  await nativeSQLite.run({
+    database: LOCAL_DATABASE_NAME,
+    statement: `INSERT INTO app_state (id, payload_json, updated_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        payload_json = excluded.payload_json,
+        updated_at = excluded.updated_at`,
+    values: ['workspace', JSON.stringify(normalizeAppData(data)), new Date().toISOString()],
+    transaction: true,
+    readonly: false,
+  })
+}
+
 export async function loadAppData(): Promise<AppData> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const saved = await readNativeSnapshot()
+    if (saved) {
+      activeAdapter = 'sqlite'
+      return saved
+    }
+
+    // Preserve the old WebView localStorage data as a recovery copy after import.
+    const legacy = readLegacyLocalStorage()
+    const initial = legacy ?? createEmptyAppData()
+    await writeNativeSnapshot(initial)
+    activeAdapter = 'sqlite'
+    return initial
+  }
+
   try {
     const saved = await readFromIndexedDB()
     if (saved) {
@@ -171,16 +310,14 @@ export async function loadAppData(): Promise<AppData> {
       return saved
     }
 
-    // One-time migration: copy the existing localStorage data into IndexedDB.
-    // The original key is deliberately retained as a recovery copy.
+    // One-time browser migration. The original localStorage key is retained.
     const legacy = readLegacyLocalStorage()
     const initial = legacy ?? createEmptyAppData()
     await writeToIndexedDB(initial)
     activeAdapter = 'indexeddb'
     return initial
   } catch {
-    // Select one adapter for this session so a failed IndexedDB write can
-    // never silently create two divergent copies of the same workspace.
+    // A browser session uses one adapter only; never create divergent copies.
     activeAdapter = 'localstorage'
     return readLegacyLocalStorage() ?? createEmptyAppData()
   }
@@ -188,6 +325,10 @@ export async function loadAppData(): Promise<AppData> {
 
 export async function saveAppData(data: AppData): Promise<void> {
   const normalized = normalizeAppData(data)
+  if (activeAdapter === 'sqlite') {
+    await writeNativeSnapshot(normalized)
+    return
+  }
   if (activeAdapter === 'localstorage') {
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
     localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(normalized))
