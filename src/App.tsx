@@ -47,7 +47,7 @@ function App() {
   useEffect(() => {
     if (!dataReady || dataLoadFailed) return
     saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
-  }, [data, dataReady])
+  }, [data, dataReady, dataLoadFailed])
   const projects = data.projects
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
