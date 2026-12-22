@@ -50,7 +50,7 @@ type SqlValue = string | number | null
 type NativeSQLitePlugin = {
   isSecretStored(): Promise<{ result: boolean }>
   isInConfigEncryption(): Promise<{ result: boolean }>
-  isDatabaseEncrypted(options: { database: string }): Promise<{ result: boolean }>
+  isDatabaseEncrypted(options: { database: string; readonly: boolean }): Promise<{ result: boolean }>
   setEncryptionSecret(options: { passphrase: string }): Promise<void>
   createConnection(options: {
     database: string
@@ -256,7 +256,7 @@ async function initializeNativeDatabase(): Promise<void> {
       if (!databaseIsOpen.result) {
         await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
       }
-      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: LOCAL_DATABASE_NAME })
+      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: LOCAL_DATABASE_NAME, readonly: false })
       if (!databaseIsEncrypted.result) {
         throw new Error('Native database encryption verification failed; local database was not used')
       }
