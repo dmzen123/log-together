@@ -58,6 +58,8 @@ type NativeSQLitePlugin = {
     readonly: boolean
   }): Promise<void>
   open(options: { database: string; readonly: boolean }): Promise<void>
+  checkConnectionsConsistency(options: { dbNames: string[]; openModes: string[] }): Promise<{ result: boolean }>
+  isDBOpen(options: { database: string; readonly: boolean }): Promise<{ result: boolean }>
   execute(options: {
     database: string
     statements: string
@@ -219,14 +221,23 @@ async function initializeNativeDatabase(): Promise<void> {
         await nativeSQLite.setEncryptionSecret({ passphrase: createDatabasePassphrase() })
       }
 
-      await nativeSQLite.createConnection({
-        database: LOCAL_DATABASE_NAME,
-        encrypted: true,
-        mode: 'secret',
-        version: LOCAL_DATABASE_VERSION,
-        readonly: false,
+      const connectionIsConsistent = await nativeSQLite.checkConnectionsConsistency({
+        dbNames: [LOCAL_DATABASE_NAME],
+        openModes: ['RW'],
       })
-      await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+      if (!connectionIsConsistent.result) {
+        await nativeSQLite.createConnection({
+          database: LOCAL_DATABASE_NAME,
+          encrypted: true,
+          mode: 'secret',
+          version: LOCAL_DATABASE_VERSION,
+          readonly: false,
+        })
+      }
+      const databaseIsOpen = await nativeSQLite.isDBOpen({ database: LOCAL_DATABASE_NAME, readonly: false })
+      if (!databaseIsOpen.result) {
+        await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+      }
       await applyLocalDatabaseSchema({
         execute: statement =>
           nativeSQLite.execute({
