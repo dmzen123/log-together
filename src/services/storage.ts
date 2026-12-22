@@ -73,7 +73,7 @@ type NativeSQLitePlugin = {
     statement: string
     values?: SqlValue[]
     readonly: boolean
-  }): Promise<{ values?: Record<string, unknown>[] }>
+  }): Promise<{ values?: Record<string, unknown>[]; message?: string }>
   run(options: {
     database: string
     statement: string
@@ -322,34 +322,385 @@ async function readNativeSnapshot(): Promise<AppData | null> {
   return normalizeAppData(parsed)
 }
 
-async function writeNativeSnapshot(data: AppData): Promise<void> {
-  const result = await nativeSQLite.run({
+async function nativeQuery(
+  statement: string,
+  values: SqlValue[] = [],
+): Promise<Record<string, unknown>[]> {
+  const result = await nativeSQLite.query({
     database: LOCAL_DATABASE_NAME,
-    statement: `INSERT INTO app_state (id, payload_json, updated_at)
-      VALUES (?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        payload_json = excluded.payload_json,
-        updated_at = excluded.updated_at`,
-    values: ['workspace', JSON.stringify(normalizeAppData(data)), new Date().toISOString()],
-    transaction: true,
+    statement,
+    values,
     readonly: false,
   })
-  assertNativeSQLiteSuccess(result, 'Saving native local data')
+  assertNativeSQLiteSuccess(result, 'Reading native local data')
+  if (!Array.isArray(result.values)) {
+    throw new Error('Native local database returned an invalid query result')
+  }
+  return result.values
+}
+
+async function nativeRun(statement: string, values: SqlValue[] = []): Promise<void> {
+  const result = await nativeSQLite.run({
+    database: LOCAL_DATABASE_NAME,
+    statement,
+    values,
+    transaction: false,
+    readonly: false,
+  })
+  assertNativeSQLiteSuccess(result, 'Writing native local data')
+}
+
+async function nativeExecute(statement: string): Promise<void> {
+  const result = await nativeSQLite.execute({
+    database: LOCAL_DATABASE_NAME,
+    statements: statement,
+    transaction: false,
+    readonly: false,
+  })
+  assertNativeSQLiteSuccess(result, 'Updating native local database')
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function parseHistorySnapshot(value: unknown): Omit<SurveyRecord, 'deletedAt'> {
+  if (typeof value !== 'string') throw new Error('Record history snapshot is missing')
+  const parsed: unknown = JSON.parse(value)
+  if (!parsed || typeof parsed !== 'object') throw new Error('Record history snapshot is invalid')
+  return parsed as Omit<SurveyRecord, 'deletedAt'>
+}
+
+async function readNativeSnapshot(): Promise<AppData | null> {
+  const countRows = await nativeQuery('SELECT COUNT(*) AS row_count FROM app_state')
+  const rowCount = countRows[0]?.row_count
+  if (typeof rowCount !== 'number') {
+    throw new Error('Unable to verify native local data; original data was preserved')
+  }
+  if (rowCount === 0) return null
+  if (rowCount !== 1) throw new Error('Native local data contains an unexpected number of workspace rows')
+
+  const rows = await nativeQuery(
+    'SELECT payload_json FROM app_state WHERE id = ?',
+    ['workspace'],
+  )
+  const raw = rows[0]?.payload_json
+  if (typeof raw !== 'string') {
+    throw new Error('Native local data could not be read; original data was preserved')
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new Error('Native local data is not valid JSON; original data was preserved')
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as Partial<AppData>).projects) ||
+    !Array.isArray((parsed as Partial<AppData>).records)
+  ) {
+    throw new Error('Native local data has an unsupported structure; original data was preserved')
+  }
+  return normalizeAppData(parsed)
+}
+
+async function readNativeRelationalData(): Promise<AppData> {
+  const requiredTables = [
+    'users',
+    'projects',
+    'project_members',
+    'zones',
+    'observations',
+    'observation_history',
+    'habitat_options',
+    'behavior_options',
+  ]
+  const tableRows = await nativeQuery(
+    `SELECT COUNT(*) AS table_count FROM sqlite_master
+     WHERE type = 'table' AND name IN (${requiredTables.map(() => '?').join(', ')})`,
+    requiredTables,
+  )
+  if (tableRows[0]?.table_count !== requiredTables.length) {
+    throw new Error('The local database schema is incomplete; saved data was not replaced')
+  }
+
+  const [projectRows, zoneRows, memberRows, recordRows, historyRows, habitatRows, behaviorRows] =
+    await Promise.all([
+      nativeQuery('SELECT * FROM projects ORDER BY created_at DESC, id'),
+      nativeQuery('SELECT * FROM zones ORDER BY project_id, sort_order, id'),
+      nativeQuery(`SELECT pm.project_id, u.nickname
+        FROM project_members pm
+        INNER JOIN users u ON u.id = pm.user_id
+        WHERE pm.removed_at IS NULL
+        ORDER BY pm.project_id, pm.sort_order, pm.user_id`),
+      nativeQuery('SELECT * FROM observations ORDER BY created_at DESC, id'),
+      nativeQuery('SELECT * FROM observation_history ORDER BY changed_at DESC, id'),
+      nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id'),
+      nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id'),
+    ])
+
+  const zonesByProject = new Map<string, Zone[]>()
+  for (const row of zoneRows) {
+    const projectId = asString(row.project_id)
+    const zones = zonesByProject.get(projectId) ?? []
+    zones.push({
+      id: asString(row.id),
+      name: asString(row.name),
+      sortOrder: asNumber(row.sort_order),
+    })
+    zonesByProject.set(projectId, zones)
+  }
+
+  const membersByProject = new Map<string, string[]>()
+  for (const row of memberRows) {
+    const projectId = asString(row.project_id)
+    const members = membersByProject.get(projectId) ?? []
+    members.push(asString(row.nickname))
+    membersByProject.set(projectId, members)
+  }
+
+  const projects: Project[] = projectRows.map(row => ({
+    id: asString(row.id),
+    name: asString(row.name),
+    startDate: asString(row.start_date),
+    endDate: asString(row.end_date),
+    description: asString(row.description),
+    status: row.status === '已完成' ? '已完成' : '進行中',
+    zones: zonesByProject.get(asString(row.id)) ?? [],
+    members: membersByProject.get(asString(row.id)) ?? [],
+    createdAt: asString(row.created_at),
+  }))
+
+  const records: SurveyRecord[] = recordRows.map(row => {
+    const observedAt = asString(row.observed_at)
+    const record: SurveyRecord = {
+      id: asString(row.id),
+      projectId: asString(row.project_id),
+      zoneId: asString(row.zone_id),
+      species: asString(row.species_name_snapshot),
+      count: asNumber(row.count_value, 1),
+      surveyDate: observedAt.slice(0, 10),
+      surveyTime: observedAt.slice(11, 16),
+      habitat: asString(row.habitat_value),
+      behavior: asString(row.behavior_value),
+      notes: asString(row.notes),
+      createdAt: asString(row.created_at),
+      updatedAt: asString(row.updated_at),
+    }
+    if (typeof row.deleted_at === 'string') record.deletedAt = row.deleted_at
+    return record
+  })
+
+  const recordHistory: RecordHistory[] = historyRows.map(row => ({
+    id: asString(row.id),
+    recordId: asString(row.observation_id),
+    changedAt: asString(row.changed_at),
+    before: parseHistorySnapshot(row.before_json),
+    after: parseHistorySnapshot(row.after_json),
+  }))
+
+  return normalizeAppData({
+    version: 3,
+    projects,
+    records,
+    recordHistory,
+    habitats: habitatRows.map(row => asString(row.label)),
+    behaviors: behaviorRows.map(row => asString(row.label)),
+  })
+}
+
+/**
+ * Writes the current UI snapshot into normalized tables in one transaction.
+ * app_state remains a recovery snapshot until all future UI features use
+ * table-level repositories and the migration path is proven on real devices.
+ */
+async function writeNativeRelationalData(data: AppData): Promise<void> {
+  const normalized = normalizeAppData(data)
+  const now = new Date().toISOString()
+  await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+  try {
+    await nativeRun('DELETE FROM observation_history')
+    await nativeRun('DELETE FROM observations')
+    await nativeRun('DELETE FROM zones')
+    await nativeRun('DELETE FROM project_members')
+    await nativeRun('DELETE FROM projects')
+    await nativeRun("DELETE FROM users WHERE account_name LIKE 'local-member-%'")
+    await nativeRun('DELETE FROM habitat_options')
+    await nativeRun('DELETE FROM behavior_options')
+
+    await nativeRun(
+      `INSERT OR IGNORE INTO users
+       (id, account_name, nickname, role, approval_status, created_at, updated_at)
+       VALUES (?, ?, ?, 'member', 'approved', ?, ?)`,
+      ['local-user', 'local-user', '目前使用者', now, now],
+    )
+
+    for (const [projectIndex, project] of normalized.projects.entries()) {
+      await nativeRun(
+        `INSERT INTO projects
+         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'local-user', ?, ?, NULL)`,
+        [
+          project.id,
+          project.name,
+          project.startDate,
+          project.endDate,
+          project.description ?? '',
+          project.status === '已完成' ? '已完成' : '進行中',
+          project.createdAt || now,
+          now,
+        ],
+      )
+
+      const memberNames = [...new Set(Array.isArray(project.members) ? project.members : [])]
+      if (!memberNames.includes('目前使用者')) memberNames.unshift('目前使用者')
+      for (const [memberIndex, nickname] of memberNames.entries()) {
+        const userId =
+          nickname === '目前使用者'
+            ? 'local-user'
+            : `local-member-${project.id}-${memberIndex}`
+        if (userId !== 'local-user') {
+          await nativeRun(
+            `INSERT INTO users
+             (id, account_name, nickname, role, approval_status, created_at, updated_at)
+             VALUES (?, ?, ?, 'member', 'approved', ?, ?)`,
+            [userId, userId, nickname, now, now],
+          )
+        }
+        await nativeRun(
+          `INSERT INTO project_members
+           (project_id, user_id, membership_role, joined_at, sort_order, removed_at)
+           VALUES (?, ?, ?, ?, ?, NULL)`,
+          [
+            project.id,
+            userId,
+            userId === 'local-user' ? 'creator' : 'member',
+            now,
+            memberIndex,
+          ],
+        )
+      }
+
+      for (const zone of project.zones ?? []) {
+        await nativeRun(
+          `INSERT INTO zones (id, project_id, name, sort_order, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [zone.id, project.id, zone.name, zone.sortOrder ?? 0, now, now],
+        )
+      }
+
+      // Keep project order deterministic even when several projects share timestamps.
+      if (projectIndex === -1) break
+    }
+
+    for (const record of normalized.records) {
+      const observedAt = `${record.surveyDate}T${record.surveyTime || '00:00'}:00`
+      await nativeRun(
+        `INSERT INTO observations
+         (id, project_id, zone_id, creator_user_id, creator_nickname_snapshot,
+          species_id, species_name_snapshot, scientific_name_snapshot,
+          count_value, count_is_unknown, observed_at, latitude, longitude,
+          gps_accuracy_m, altitude_m, direction, habitat_value, behavior_value,
+          notes, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, 'local-user', '目前使用者', NULL, ?, '', ?, 0, ?,
+                 NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+        [
+          record.id,
+          record.projectId,
+          record.zoneId,
+          record.species,
+          record.count,
+          observedAt,
+          record.habitat,
+          record.behavior,
+          record.notes,
+          record.createdAt || now,
+          record.updatedAt || now,
+          record.deletedAt ?? null,
+        ],
+      )
+    }
+
+    const recordIds = new Set(normalized.records.map(record => record.id))
+    for (const history of normalized.recordHistory) {
+      if (!recordIds.has(history.recordId)) continue
+      await nativeRun(
+        `INSERT INTO observation_history
+         (id, observation_id, editor_user_id, changed_at, changed_fields_json, before_json, after_json)
+         VALUES (?, ?, 'local-user', ?, '[]', ?, ?)`,
+        [
+          history.id,
+          history.recordId,
+          history.changedAt || now,
+          JSON.stringify(history.before),
+          JSON.stringify(history.after),
+        ],
+      )
+    }
+
+    for (const [index, label] of normalized.habitats.entries()) {
+      await nativeRun(
+        `INSERT INTO habitat_options (id, label, is_active, sort_order, updated_at)
+         VALUES (?, ?, 1, ?, ?)`,
+        [`local-habitat-${index + 1}`, label, index, now],
+      )
+    }
+    for (const [index, label] of normalized.behaviors.entries()) {
+      await nativeRun(
+        `INSERT INTO behavior_options (id, label, is_active, sort_order, updated_at)
+         VALUES (?, ?, 1, ?, ?)`,
+        [`local-behavior-${index + 1}`, label, index, now],
+      )
+    }
+
+    await nativeRun(
+      `INSERT INTO app_state (id, payload_json, updated_at)
+       VALUES ('workspace', ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         payload_json = excluded.payload_json,
+         updated_at = excluded.updated_at`,
+      [JSON.stringify(normalized), now],
+    )
+    await nativeRun(
+      `INSERT INTO app_meta (key, value, updated_at)
+       VALUES ('normalized_data_ready', '1', ?)
+       ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
+      [now],
+    )
+    await nativeExecute('COMMIT')
+  } catch (error) {
+    try {
+      await nativeExecute('ROLLBACK')
+    } catch {
+      // Preserve the original database error.
+    }
+    throw error
+  }
 }
 
 export async function loadAppData(): Promise<AppData> {
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
-    const saved = await readNativeSnapshot()
-    if (saved) {
+    const metaRows = await nativeQuery(
+      "SELECT value FROM app_meta WHERE key = 'normalized_data_ready'",
+    )
+    if (metaRows[0]?.value === '1') {
+      const saved = await readNativeRelationalData()
       activeAdapter = 'sqlite'
       return saved
     }
 
-    // Preserve the old WebView localStorage data as a recovery copy after import.
-    const legacy = readLegacyLocalStorage()
-    const initial = legacy ?? createEmptyAppData()
-    await writeNativeSnapshot(initial)
+    // One-time migration from the prototype snapshot. Keep the snapshot as a
+    // recovery copy; do not clear the original WebView localStorage key.
+    const saved = await readNativeSnapshot()
+    const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
+    await writeNativeRelationalData(initial)
     activeAdapter = 'sqlite'
     return initial
   }
@@ -377,7 +728,7 @@ export async function loadAppData(): Promise<AppData> {
 export async function saveAppData(data: AppData): Promise<void> {
   const normalized = normalizeAppData(data)
   if (activeAdapter === 'sqlite') {
-    await writeNativeSnapshot(normalized)
+    await writeNativeRelationalData(normalized)
     return
   }
   if (activeAdapter === 'localstorage') {
