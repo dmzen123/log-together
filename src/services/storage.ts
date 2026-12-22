@@ -430,20 +430,30 @@ async function readNativeRelationalData(): Promise<AppData> {
     throw new Error('The local database schema is incomplete; saved data was not replaced')
   }
 
-  const [projectRows, zoneRows, memberRows, recordRows, historyRows, habitatRows, behaviorRows] =
-    await Promise.all([
-      nativeQuery('SELECT * FROM projects ORDER BY created_at DESC, id'),
-      nativeQuery('SELECT * FROM zones ORDER BY project_id, sort_order, id'),
-      nativeQuery(`SELECT pm.project_id, u.nickname
-        FROM project_members pm
-        INNER JOIN users u ON u.id = pm.user_id
-        WHERE pm.removed_at IS NULL
-        ORDER BY pm.project_id, pm.sort_order, pm.user_id`),
-      nativeQuery('SELECT * FROM observations ORDER BY created_at DESC, id'),
-      nativeQuery('SELECT * FROM observation_history ORDER BY changed_at DESC, id'),
-      nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id'),
-      nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id'),
-    ])
+  const countRows = await nativeQuery(`SELECT
+    (SELECT COUNT(*) FROM users) AS users_count,
+    (SELECT COUNT(*) FROM projects) AS projects_count,
+    (SELECT COUNT(*) FROM project_members) AS members_count,
+    (SELECT COUNT(*) FROM zones) AS zones_count,
+    (SELECT COUNT(*) FROM observations) AS observations_count,
+    (SELECT COUNT(*) FROM observation_history) AS history_count,
+    (SELECT COUNT(*) FROM habitat_options) AS habitats_count,
+    (SELECT COUNT(*) FROM behavior_options) AS behaviors_count`)
+  if (!countRows[0] || Object.values(countRows[0]).some(value => typeof value !== 'number')) {
+    throw new Error('Unable to verify normalized local data; saved data was not replaced')
+  }
+
+  const projectRows = await nativeQuery('SELECT * FROM projects ORDER BY created_at DESC, id')
+  const zoneRows = await nativeQuery('SELECT * FROM zones ORDER BY project_id, sort_order, id')
+  const memberRows = await nativeQuery(`SELECT pm.project_id, u.nickname
+    FROM project_members pm
+    INNER JOIN users u ON u.id = pm.user_id
+    WHERE pm.removed_at IS NULL
+    ORDER BY pm.project_id, pm.sort_order, pm.user_id`)
+  const recordRows = await nativeQuery('SELECT * FROM observations ORDER BY created_at DESC, id')
+  const historyRows = await nativeQuery('SELECT * FROM observation_history ORDER BY changed_at DESC, id')
+  const habitatRows = await nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id')
+  const behaviorRows = await nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id')
 
   const zonesByProject = new Map<string, Zone[]>()
   for (const row of zoneRows) {
@@ -541,7 +551,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
       ['local-user', 'local-user', '目前使用者', now, now],
     )
 
-    for (const [projectIndex, project] of normalized.projects.entries()) {
+    for (const project of normalized.projects) {
       await nativeRun(
         `INSERT INTO projects
          (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
@@ -595,8 +605,6 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
         )
       }
 
-      // Keep project order deterministic even when several projects share timestamps.
-      if (projectIndex === -1) break
     }
 
     for (const record of normalized.records) {
