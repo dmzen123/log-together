@@ -13,10 +13,16 @@
  * - Sync queue and conflicts are local-first and field-aware.
  */
 
-export const LOCAL_DATABASE_NAME = 'log-together'
+export const LOCAL_DATABASE_NAME = 'log_together'
 export const LOCAL_DATABASE_VERSION = 1
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS app_state (
+    id TEXT PRIMARY KEY NOT NULL CHECK (id = 'workspace'),
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+
   `CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY NOT NULL,
     applied_at TEXT NOT NULL
@@ -250,7 +256,6 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
 /** Enable SQLite foreign-key enforcement on every opened connection. */
 export const LOCAL_DATABASE_PRAGMAS: readonly string[] = [
   'PRAGMA foreign_keys = ON',
-  'PRAGMA journal_mode = WAL',
 ]
 
 
