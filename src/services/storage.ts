@@ -137,12 +137,30 @@ async function writeToIndexedDB(data: AppData): Promise<void> {
 }
 
 function readLegacyLocalStorage(): AppData | null {
+  if (typeof localStorage === 'undefined') return null
+
+  const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
+  if (!raw) return null
+
+  let parsed: unknown
   try {
-    const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
-    return raw ? normalizeAppData(JSON.parse(raw)) : null
+    parsed = JSON.parse(raw)
   } catch {
-    return null
+    // Never interpret an unreadable legacy backup as an empty workspace.
+    // Keep the original value untouched so it can be recovered manually.
+    throw new Error('Legacy local data is not valid JSON; original data was preserved')
   }
+
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as Partial<AppData>).projects) ||
+    !Array.isArray((parsed as Partial<AppData>).records)
+  ) {
+    throw new Error('Legacy local data has an unsupported structure; original data was preserved')
+  }
+
+  return normalizeAppData(parsed)
 }
 
 export async function loadAppData(): Promise<AppData> {
