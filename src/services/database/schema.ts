@@ -17,6 +17,11 @@ export const LOCAL_DATABASE_NAME = 'log-together'
 export const LOCAL_DATABASE_VERSION = 1
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY NOT NULL,
+    applied_at TEXT NOT NULL
+  )`,
+
   `CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL,
@@ -73,10 +78,10 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     zone_id TEXT NOT NULL REFERENCES zones(id) ON DELETE RESTRICT,
     creator_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
     creator_nickname_snapshot TEXT NOT NULL DEFAULT '',
-    species_id TEXT,
+    species_id TEXT REFERENCES species_catalog(id) ON DELETE SET NULL,
     species_name_snapshot TEXT NOT NULL,
     scientific_name_snapshot TEXT NOT NULL DEFAULT '',
-    count_value INTEGER NOT NULL CHECK (count_value > 0),
+    count_value INTEGER,
     count_is_unknown INTEGER NOT NULL DEFAULT 0 CHECK (count_is_unknown IN (0, 1)),
     observed_at TEXT NOT NULL,
     latitude REAL,
@@ -90,6 +95,8 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT,
+    CHECK ((count_is_unknown = 1 AND count_value IS NULL) OR
+           (count_is_unknown = 0 AND count_value > 0)),
     CHECK ((latitude IS NULL AND longitude IS NULL) OR
            (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
   )`,
