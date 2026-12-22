@@ -83,6 +83,17 @@ type NativeSQLitePlugin = {
 
 const nativeSQLite = registerPlugin<NativeSQLitePlugin>('CapacitorSQLite')
 
+function assertNativeSQLiteSuccess(result: unknown, action: string): void {
+  if (!result || typeof result !== 'object') return
+  const response = result as { message?: unknown; changes?: { changes?: unknown } }
+  if (typeof response.message === 'string' && response.message.length > 0) {
+    throw new Error(`${action} failed: ${response.message}`)
+  }
+  if (typeof response.changes?.changes === 'number' && response.changes.changes < 0) {
+    throw new Error(`${action} failed in the native SQLite engine`)
+  }
+}
+
 /**
  * Browser builds use IndexedDB. Native Android/iOS builds use SQLCipher SQLite.
  * The native app-state row is a compatibility bridge while the UI is migrated
@@ -239,13 +250,16 @@ async function initializeNativeDatabase(): Promise<void> {
         await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
       }
       await applyLocalDatabaseSchema({
-        execute: statement =>
-          nativeSQLite.execute({
+        execute: async statement => {
+          const result = await nativeSQLite.execute({
             database: LOCAL_DATABASE_NAME,
             statements: statement,
             transaction: false,
             readonly: false,
-          }),
+          })
+          assertNativeSQLiteSuccess(result, 'Database schema migration')
+          return result
+        },
       })
     })().catch(error => {
       nativeDatabaseReady = null
@@ -256,6 +270,18 @@ async function initializeNativeDatabase(): Promise<void> {
 }
 
 async function readNativeSnapshot(): Promise<AppData | null> {
+  const countResult = await nativeSQLite.query({
+    database: LOCAL_DATABASE_NAME,
+    statement: 'SELECT COUNT(*) AS row_count FROM app_state',
+    readonly: false,
+  })
+  const rowCount = countResult.values?.[0]?.row_count
+  if (typeof rowCount !== 'number') {
+    throw new Error('Unable to verify native local data; original data was preserved')
+  }
+  if (rowCount === 0) return null
+  if (rowCount !== 1) throw new Error('Native local data contains an unexpected number of workspace rows')
+
   const result = await nativeSQLite.query({
     database: LOCAL_DATABASE_NAME,
     statement: 'SELECT payload_json FROM app_state WHERE id = ?',
@@ -263,7 +289,9 @@ async function readNativeSnapshot(): Promise<AppData | null> {
     readonly: false,
   })
   const raw = result.values?.[0]?.payload_json
-  if (raw === undefined || raw === null) return null
+  if (raw === undefined || raw === null) {
+    throw new Error('Native local data could not be read; original data was preserved')
+  }
   if (typeof raw !== 'string') throw new Error('Native local data has an invalid format; original data was preserved')
 
   let parsed: unknown
@@ -284,7 +312,7 @@ async function readNativeSnapshot(): Promise<AppData | null> {
 }
 
 async function writeNativeSnapshot(data: AppData): Promise<void> {
-  await nativeSQLite.run({
+  const result = await nativeSQLite.run({
     database: LOCAL_DATABASE_NAME,
     statement: `INSERT INTO app_state (id, payload_json, updated_at)
       VALUES (?, ?, ?)
@@ -295,6 +323,7 @@ async function writeNativeSnapshot(data: AppData): Promise<void> {
     transaction: true,
     readonly: false,
   })
+  assertNativeSQLiteSuccess(result, 'Saving native local data')
 }
 
 export async function loadAppData(): Promise<AppData> {
