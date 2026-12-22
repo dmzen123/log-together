@@ -8,7 +8,6 @@ const config: CapacitorConfig = {
     CapacitorSQLite: {
       androidIsEncryption: true,
       iosIsEncryption: true,
-      iosDatabaseLocation: 'Library/CapacitorDatabase',
       iosKeychainPrefix: 'io.github.dmzen123.logtogether'
     }
   }
