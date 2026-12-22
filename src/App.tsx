@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { createId, loadAppData, saveAppData, type AppData, type Project, type SurveyRecord, type Zone } from './services/storage'
+import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SurveyRecord, type Zone } from './services/storage'
 
 type Page = 'home' | 'projects' | 'zones' | 'records' | 'checkins' | 'tracks' | 'sync' | 'admin'
 const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
@@ -12,7 +12,8 @@ const todayISO = () => { const d = new Date(); const y = d.getFullYear(); const 
 const nowTime = () => new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function App() {
-  const [data, setData] = useState<AppData>(() => loadAppData())
+  const [data, setData] = useState<AppData>(() => createEmptyAppData())
+  const [dataReady, setDataReady] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -27,7 +28,24 @@ function App() {
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
   const [recordDraft, setRecordDraft] = useState({ species: '', count: '1', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
 
-  useEffect(() => { saveAppData(data) }, [data])
+  useEffect(() => {
+    let active = true
+    loadAppData().then(loaded => {
+      if (!active) return
+      setData(loaded)
+      setDataReady(true)
+    }).catch(() => {
+      if (!active) return
+      setNotice('讀取本機資料失敗，請勿清除瀏覽器資料')
+      setDataReady(true)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!dataReady) return
+    saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
+  }, [data, dataReady])
   const projects = data.projects
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
