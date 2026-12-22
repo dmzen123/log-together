@@ -49,6 +49,8 @@ export type AppData = {
 type SqlValue = string | number | null
 type NativeSQLitePlugin = {
   isSecretStored(): Promise<{ result: boolean }>
+  isInConfigEncryption(): Promise<{ result: boolean }>
+  isDatabaseEncrypted(options: { database: string }): Promise<{ result: boolean }>
   setEncryptionSecret(options: { passphrase: string }): Promise<void>
   createConnection(options: {
     database: string
@@ -225,6 +227,11 @@ function createDatabasePassphrase(): string {
 async function initializeNativeDatabase(): Promise<void> {
   if (!nativeDatabaseReady) {
     nativeDatabaseReady = (async () => {
+      const encryptionEnabled = await nativeSQLite.isInConfigEncryption()
+      if (!encryptionEnabled.result) {
+        throw new Error('Native database encryption is not enabled; local database was not opened')
+      }
+
       const secret = await nativeSQLite.isSecretStored()
       if (!secret.result) {
         // The plugin stores this passphrase in Android Keystore-backed encrypted
@@ -248,6 +255,10 @@ async function initializeNativeDatabase(): Promise<void> {
       const databaseIsOpen = await nativeSQLite.isDBOpen({ database: LOCAL_DATABASE_NAME, readonly: false })
       if (!databaseIsOpen.result) {
         await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+      }
+      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: LOCAL_DATABASE_NAME })
+      if (!databaseIsEncrypted.result) {
+        throw new Error('Native database encryption verification failed; local database was not used')
       }
       await applyLocalDatabaseSchema({
         execute: async statement => {
