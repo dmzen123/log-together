@@ -659,10 +659,20 @@ export async function loadAppData(): Promise<AppData> {
     if (metaTableRows[0]?.table_count !== 1) {
       throw new Error('Local database metadata is unavailable; saved data was not replaced')
     }
-    const metaRows = await nativeQuery(
-      "SELECT value FROM app_meta WHERE key = 'normalized_data_ready'",
+    const markerRows = await nativeQuery(
+      "SELECT COUNT(*) AS marker_count FROM app_meta WHERE key = 'normalized_data_ready'",
     )
-    if (metaRows[0]?.value === '1') {
+    const markerCount = markerRows[0]?.marker_count
+    if (typeof markerCount !== 'number' || markerCount > 1) {
+      throw new Error('Local database migration status could not be verified; saved data was not replaced')
+    }
+    if (markerCount === 1) {
+      const metaRows = await nativeQuery(
+        "SELECT value FROM app_meta WHERE key = 'normalized_data_ready'",
+      )
+      if (metaRows[0]?.value !== '1') {
+        throw new Error('Local database migration status is invalid; saved data was not replaced')
+      }
       const saved = await readNativeRelationalData()
       activeAdapter = 'sqlite'
       return saved
