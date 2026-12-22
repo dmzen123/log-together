@@ -204,7 +204,8 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     sync_status TEXT NOT NULL DEFAULT 'pending'
       CHECK (sync_status IN ('pending', 'syncing', 'synced', 'failed')),
     CHECK ((latitude IS NULL AND longitude IS NULL) OR
-           (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
+           (latitude IS NOT NULL AND longitude IS NOT NULL AND
+            latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
   )`,
 
   `CREATE TABLE IF NOT EXISTS sync_queue (
