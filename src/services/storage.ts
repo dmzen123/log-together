@@ -336,7 +336,7 @@ async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
       const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
-      for (const point of points) gpsStore.add(point)
+      for (const point of points) gpsStore.put(point)
 
       // Keep track metadata (recording/paused/completed status and names) in
       // the workspace snapshot in the same transaction as the point append.
@@ -1028,7 +1028,7 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
 
     for (const point of newPoints) {
       await nativeRun(
-        `INSERT INTO gps_track_points
+        `INSERT OR IGNORE INTO gps_track_points
          (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
         [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
