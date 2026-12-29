@@ -295,7 +295,7 @@ function App() {
           for (let index = 0; index < batch.length; index += 1) {
             const point = batch[index]
             const globalIndex = offset + index
-            if (globalIndex % stride === 0) samples.push(point)
+            if (globalIndex === 0 || point.sequenceNo % stride === 0) samples.push(point)
             bounds = extendGpsBounds(bounds, point)
             recent.push(point)
             if (recent.length > 8) recent.shift()
