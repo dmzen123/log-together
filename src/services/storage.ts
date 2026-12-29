@@ -767,16 +767,16 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
       for (const track of normalized.gpsTracks) {
         await nativeRun(
           `INSERT INTO gps_tracks
-         (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
-         VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
-        [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
-      )
-    }
+           (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
+           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+          [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
+        )
+      }
       for (const point of normalized.gpsTrackPoints) {
         await nativeRun(
           `INSERT INTO gps_track_points
-         (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
+           (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
           [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
         )
       }
@@ -1011,7 +1011,7 @@ export async function loadAppData(): Promise<AppData> {
     const saved = await readNativeSnapshot()
     const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
     await writeNativeRelationalData(initial)
-    lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTrackPoints: initial.gpsTrackPoints }
+    lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
     lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'sqlite'
     return initial
@@ -1068,6 +1068,8 @@ export function saveAppData(data: AppData): Promise<void> {
       await writeNativeRelationalData(snapshot, preserveGpsTables)
       lastPersistedNativeSnapshot = {
         ...snapshot,
+        // Retain immutable source-array identities for constant-time unchanged checks.
+        gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
       lastPersistedNonGpsReferences = sourceReferences
