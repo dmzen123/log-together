@@ -366,6 +366,7 @@ function App() {
       if (Capacitor.getPlatform() === 'android') {
         try {
           const notificationPermission = await LocalNotifications.checkPermissions()
+          if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
           if (notificationPermission.display === 'granted') {
             const watcherId = await BackgroundGeolocation.addWatcher({
               backgroundTitle: 'LOG TOGETHER GPS 軌跡記錄中',
@@ -412,6 +413,7 @@ function App() {
         speed: position.coords.speed,
         bearing: position.coords.heading,
       }), error => {
+        if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
         setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
       }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
     }
