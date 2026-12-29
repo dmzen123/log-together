@@ -13,7 +13,7 @@
 - `src/services/database/schema.ts`: versioned relational schema for accounts, cases, case members, zones, observations, edit history, species catalog, option lists, photos, GPS tracks/points, attendance, sync queue, and field-level conflicts.
 - `src/services/database/migrations.ts`: applies schema statements and default habitat/behavior values in a transaction; records the schema version only after success.
 - `src/services/storage.ts`: selects IndexedDB in browser builds and the native SQLCipher plugin in Capacitor native builds. On native, it migrates the old `AppData` snapshot into normalized tables and thereafter reads/writes projects, members, zones, observations, history, and selectable options relationally.
-- `app_state` remains a deliberate recovery snapshot of the prototype UI state. It is updated in the same transaction as relational writes and is not used as the normal read source after the one-time migration marker is set.
+- `app_state` remains a deliberate recovery snapshot of the prototype UI state. It is updated in the same transaction as relational writes and is not used as the normal read source after the one-time migration marker is set. GPS point history is intentionally excluded from this snapshot because it is stored in the dedicated point table.
 
 ## GPS large-track storage and read strategy
 
