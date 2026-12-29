@@ -144,12 +144,12 @@ function App() {
   }
   function pauseGpsTrack(track: GpsTrack) {
     const now = new Date().toISOString()
-    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'paused', updatedAt: now } : item) }))
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'paused' as const, updatedAt: now } : item) }))
     setNotice('軌跡已暫停，已記錄的座標會保留')
   }
   function resumeGpsTrack(track: GpsTrack) {
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
-    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording', updatedAt: new Date().toISOString() } : item) }))
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
     setSelectedTrackId(track.id)
     setNotice('軌跡已繼續記錄')
   }
@@ -157,7 +157,7 @@ function App() {
     const name = window.prompt('請輸入這條 GPS 軌跡的名稱', track.name === '未命名軌跡' ? `軌跡 ${new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}` : track.name)
     if (name === null) return
     const now = new Date().toISOString()
-    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, name: name.trim() || '未命名軌跡', status: 'completed', endedAt: now, updatedAt: now } : item) }))
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, name: name.trim() || '未命名軌跡', status: 'completed' as const, endedAt: now, updatedAt: now } : item) }))
     setSelectedTrackId(track.id)
     setNotice('GPS 軌跡已停止並保存')
   }
@@ -169,7 +169,7 @@ function App() {
   function deleteGpsTrack(track: GpsTrack) {
     if (!window.confirm(`確定刪除「${track.name}」？`)) return
     const now = new Date().toISOString()
-    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'deleted', deletedAt: now, updatedAt: now } : item) }))
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'deleted' as const, deletedAt: now, updatedAt: now } : item) }))
     if (selectedTrackId === track.id) setSelectedTrackId('')
     setNotice('軌跡已刪除；本機保留刪除標記')
   }
