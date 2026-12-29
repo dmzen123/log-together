@@ -917,6 +917,7 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   const currentTrackIds = new Set(snapshot.gpsTracks.map(track => track.id))
   if (previous.gpsTracks.some(track => !currentTrackIds.has(track.id))) return false
   return true
+}
 
 async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
   const previous = lastPersistedNativeSnapshot
