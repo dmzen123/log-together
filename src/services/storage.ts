@@ -708,6 +708,24 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
   return write
 }
 
+const GPS_MERGE_PENDING_PREFIX = '__LOG_TOGETHER_MERGE_PENDING__:'
+
+/** Recover hidden merge jobs left behind if the app was closed mid-merge. */
+export async function recoverInterruptedGpsMerges(tracks: GpsTrack[]): Promise<GpsTrack[]> {
+  const pending = tracks.filter(track => track.name.startsWith(GPS_MERGE_PENDING_PREFIX))
+  if (!pending.length) return tracks
+  const now = new Date().toISOString()
+  for (const track of pending) await deleteGpsTrackPointsForTrack(track.id)
+  const pendingIds = new Set(pending.map(track => track.id))
+  return tracks.map(track => pendingIds.has(track.id)
+    ? { ...track, name: '合併未完成（已清理）', status: 'deleted', deletedAt: now, updatedAt: now }
+    : track)
+}
+
+export function isGpsMergePending(track: GpsTrack): boolean {
+  return track.name.startsWith(GPS_MERGE_PENDING_PREFIX)
+}
+
 /** Remove only a partially-created destination track during a failed merge rollback. */
 export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
   if (!trackId) return
