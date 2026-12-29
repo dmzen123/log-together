@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack } from './services/storage'
+import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint } from './services/storage'
 
 type Page = 'home' | 'projects' | 'zones' | 'records' | 'checkins' | 'tracks' | 'sync' | 'admin'
 const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
@@ -35,6 +35,7 @@ function App() {
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [selectedTrackId, setSelectedTrackId] = useState('')
+  const [mergeTrackIds, setMergeTrackIds] = useState<string[]>([])
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -174,6 +175,54 @@ function App() {
     if (selectedTrackId === track.id) setSelectedTrackId('')
     setNotice('軌跡已刪除；本機保留刪除標記')
   }
+  function toggleMergeTrack(track: GpsTrack) {
+    if (track.status !== 'completed') return
+    setMergeTrackIds(prev => prev.includes(track.id)
+      ? prev.filter(id => id !== track.id)
+      : prev.length < 2 ? [...prev, track.id] : [prev[1], track.id])
+  }
+  function mergeGpsTracks() {
+    if (mergeTrackIds.length !== 2) return
+    const sourceTracks = mergeTrackIds.map(id => data.gpsTracks.find(track => track.id === id))
+    if (sourceTracks.some(track => !track || track.status !== 'completed')) {
+      setNotice('只能合併兩條已完成的軌跡')
+      setMergeTrackIds([])
+      return
+    }
+    const tracks = sourceTracks as GpsTrack[]
+    const points = mergeTrackIds.flatMap(trackId => data.gpsTrackPoints.filter(point => point.trackId === trackId))
+      .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.sequenceNo - b.sequenceNo)
+    if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
+    const defaultName = tracks.map(track => track.name).join('＋')
+    const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
+    if (name === null) return
+    const now = new Date().toISOString()
+    const mergedId = createId()
+    const mergedTrack: GpsTrack = {
+      id: mergedId,
+      name: name.trim() || defaultName,
+      startedAt: tracks.map(track => track.startedAt).sort()[0],
+      endedAt: tracks.map(track => track.endedAt ?? track.startedAt).sort().at(-1) ?? now,
+      status: 'completed',
+      createdAt: now,
+      updatedAt: now,
+    }
+    const mergedPoints: GpsTrackPoint[] = points.map((point, index) => ({
+      ...point,
+      id: createId(),
+      trackId: mergedId,
+      sequenceNo: index,
+    }))
+    setData(prev => ({
+      ...prev,
+      gpsTracks: [mergedTrack, ...prev.gpsTracks],
+      gpsTrackPoints: [...prev.gpsTrackPoints, ...mergedPoints],
+    }))
+    setSelectedTrackId(mergedId)
+    setMergeTrackIds([])
+    setNotice('已建立合併後的新軌跡；原始軌跡完整保留')
+  }
+
   function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
     const points = data.gpsTrackPoints.filter(point => point.trackId === track.id).sort((a, b) => a.sequenceNo - b.sequenceNo)
     if (!points.length) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
@@ -435,7 +484,8 @@ function App() {
           <div className="page-heading"><div><div className="eyebrow">GPS TRACKS</div><h1>GPS 軌跡</h1><p>獨立記錄移動路線，可暫停、繼續及匯出 GPX／KML。</p></div><button className="primary-button" onClick={startGpsTrack} disabled={!!activeTrack || !!resumableTrack}>＋ 開始記錄</button></div>
           {(activeTrack || resumableTrack) && <section className="track-control-panel"><div><span className={`track-state ${activeTrack ? 'recording' : 'paused'}`}>{activeTrack ? '● 記錄中' : 'Ⅱ 已暫停'}</span><h2>{(activeTrack || resumableTrack)?.name}</h2><p>開始時間：{new Date((activeTrack || resumableTrack)!.startedAt).toLocaleString('zh-TW', { hour12: false })}</p><small>目前已記錄 {(data.gpsTrackPoints.filter(point => point.trackId === (activeTrack || resumableTrack)!.id).length)} 個 GPS 點</small></div><div className="track-actions">{activeTrack ? <button className="secondary-button" onClick={() => pauseGpsTrack(activeTrack)}>暫停</button> : <button className="secondary-button" onClick={() => resumeGpsTrack(resumableTrack!)}>繼續</button>}<button className="primary-button" onClick={() => stopGpsTrack((activeTrack || resumableTrack)!)}>停止並保存</button></div></section>}
           <div className="section-heading"><div><h2>已保存軌跡</h2><p>依實際開始記錄時間由新到舊排列。</p></div></div>
-          <div className="track-list">{data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).length ? data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).map(track => <div className={`track-row ${selectedTrackId === track.id ? 'selected' : ''}`} key={track.id}><div className="track-row-main"><strong>{track.name}</strong><small>{new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}　·　{data.gpsTrackPoints.filter(point => point.trackId === track.id).length} 個座標點</small></div><span className={`track-state ${track.status === 'recording' ? 'recording' : track.status === 'paused' ? 'paused' : 'completed'}`}>{track.status === 'recording' ? '記錄中' : track.status === 'paused' ? '已暫停' : '已完成'}</span><div className="row-actions"><button className="secondary-button" onClick={() => setSelectedTrackId(track.id)}>查看</button>{track.status === 'completed' && <><button className="secondary-button" onClick={() => exportGpsTrack(track, 'gpx')}>GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'kml')}>KML</button><button className="secondary-button" onClick={() => renameGpsTrack(track)}>改名</button></>}<button className="secondary-button" onClick={() => deleteGpsTrack(track)}>刪除</button></div></div>) : <div className="empty-panel"><h3>尚無 GPS 軌跡</h3><p>按「開始記錄」後，裝置會在 LOG TOGETHER 開啟期間收集 GPS 座標。</p></div>}</div>
+          {mergeTrackIds.length > 0 && <div className="track-merge-panel"><span>已選取 {mergeTrackIds.length}／2 條軌跡（僅能合併已完成軌跡）</span><div><button className="secondary-button" onClick={() => setMergeTrackIds([])}>取消選取</button><button className="primary-button" onClick={mergeGpsTracks} disabled={mergeTrackIds.length !== 2}>合併成新軌跡</button></div></div>}
+          <div className="track-list">{data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).length ? data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).map(track => <div className={`track-row ${selectedTrackId === track.id ? 'selected' : ''}`} key={track.id}><div className="track-row-main"><strong>{track.name}</strong><small>{new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}　·　{data.gpsTrackPoints.filter(point => point.trackId === track.id).length} 個座標點</small></div><span className={`track-state ${track.status === 'recording' ? 'recording' : track.status === 'paused' ? 'paused' : 'completed'}`}>{track.status === 'recording' ? '記錄中' : track.status === 'paused' ? '已暫停' : '已完成'}</span><div className="row-actions"><button className="secondary-button" onClick={() => setSelectedTrackId(track.id)}>查看</button>{track.status === 'completed' && <><button className={mergeTrackIds.includes(track.id) ? 'primary-button' : 'secondary-button'} onClick={() => toggleMergeTrack(track)}>{mergeTrackIds.includes(track.id) ? '已選取' : '選取合併'}</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'gpx')}>GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'kml')}>KML</button><button className="secondary-button" onClick={() => renameGpsTrack(track)}>改名</button></>}<button className="secondary-button" onClick={() => deleteGpsTrack(track)}>刪除</button></div></div>) : <div className="empty-panel"><h3>尚無 GPS 軌跡</h3><p>按「開始記錄」後，裝置會在 LOG TOGETHER 開啟期間收集 GPS 座標。</p></div>}</div>
           {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">路線形狀預覽（非底圖）</div>{selectedTrackPoints.length > 1 ? <svg viewBox="0 0 100 100" role="img" aria-label="GPS 軌跡路線預覽"><path d={routeLine} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={Number(routeLine.match(/M ([\\d.]+)/)?.[1] ?? 8)} cy={Number(routeLine.match(/M [\\d.]+ ([\\d.]+)/)?.[1] ?? 92)} r="2.5" fill="currentColor"/></svg> : <p>{selectedTrackPoints.length ? '目前只有一個座標點，尚不足以繪出路線。' : '這條軌跡尚未取得 GPS 座標。'}</p>}</div><div className="track-point-list">{selectedTrackPoints.slice(-8).reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
           <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前為前景 GPS 軌跡測試</strong><br/>離開頁面、鎖定螢幕或系統回收應用程式時，定位可能中斷；Android 原生背景服務、地圖底圖與軌跡合併仍待後續開發及實機驗證。</span></div>
         </>}
