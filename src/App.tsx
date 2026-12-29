@@ -516,7 +516,8 @@ function App() {
     const tracks = sourceTracks as GpsTrack[]
     const selectedTrackIds = new Set(mergeTrackIds)
     const points = data.gpsTrackPoints.filter(point => selectedTrackIds.has(point.trackId))
-      .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.sequenceNo - b.sequenceNo)
+      .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
+        a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
     if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
     const defaultName = tracks.map(track => track.name).join('＋')
     const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
@@ -558,15 +559,16 @@ function App() {
   }
 
   function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
-    const points = data.gpsTrackPoints.filter(point => point.trackId === track.id).sort((a, b) => a.sequenceNo - b.sequenceNo)
+    const points = data.gpsTrackPoints.filter(point => point.trackId === track.id)
+      .sort((a, b) => a.sequenceNo - b.sequenceNo || a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id))
     if (!points.length) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
     const content = format === 'gpx'
-      ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>${points.map(point => `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${point.recordedAt}</time></trkpt>`).join('')}</trkseg></trk></gpx>`
-      : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>${points.map(point => `${point.longitude},${point.latitude}${point.altitudeM ?? 0}`).join(' ')}</coordinates></LineString></Placemark></Document></kml>`
+      ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>${points.map(point => `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${xmlEscape(point.recordedAt)}</time></trkpt>`).join('')}</trkseg></trk></gpx>`
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>${points.map(point => `${point.longitude},${point.latitude}${point.altitudeM === null ? '' : `,${point.altitudeM}`}`).join(' ')}</coordinates></LineString></Placemark></Document></kml>`
     const url = URL.createObjectURL(new Blob([content], { type: 'application/xml;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url; link.download = `${track.name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`; link.click()
-    URL.revokeObjectURL(url)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     setNotice(`${format.toUpperCase()} 軌跡檔已產生`)
   }
 
