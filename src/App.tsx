@@ -94,6 +94,8 @@ function App() {
   const [gpsPointCounts, setGpsPointCounts] = useState<Map<string, number>>(new Map())
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
+  const gpsRecentPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
+  const gpsSampleStrideByTrack = useRef(new Map<string, number>())
   const gpsBoundsByTrack = useRef(new Map<string, GpsProjectedBounds>())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
@@ -140,6 +142,8 @@ function App() {
       if (!active) return
       gpsTrackPointsRef.current = []
       gpsPointsByTrack.current = new Map()
+      gpsRecentPointsByTrack.current = new Map()
+      gpsSampleStrideByTrack.current = new Map()
       gpsBoundsByTrack.current = new Map()
       lastGpsPointByTrack.current = new Map()
       setGpsPointCounts(counts)
@@ -257,22 +261,34 @@ function App() {
     let cancelled = false
     const loadSelectedTrack = async () => {
       try {
-        const points: GpsTrackPoint[] = []
+        const pointCount = gpsPointCounts.get(selectedTrackId) ?? 0
+        const stride = Math.max(1, Math.ceil(pointCount / 2500))
+        const samples: GpsTrackPoint[] = []
+        const recent: GpsTrackPoint[] = []
+        let bounds: GpsProjectedBounds | undefined
         const pageSize = 2000
         let offset = 0
-        while (true) {
+        while (offset < pointCount) {
           const batch = await loadGpsTrackPoints(selectedTrackId, offset, pageSize)
           if (cancelled) return
-          points.push(...batch)
+          for (let index = 0; index < batch.length; index += 1) {
+            const point = batch[index]
+            const globalIndex = offset + index
+            if (globalIndex % stride === 0) samples.push(point)
+            bounds = extendGpsBounds(bounds, point)
+            recent.push(point)
+            if (recent.length > 8) recent.shift()
+          }
           if (batch.length < pageSize) break
           offset += batch.length
         }
         if (cancelled) return
-        gpsPointsByTrack.current.set(selectedTrackId, points)
-        let bounds: GpsProjectedBounds | undefined
-        for (const point of points) bounds = extendGpsBounds(bounds, point)
-        if (bounds) gpsBoundsByTrack.current.set(selectedTrackId, bounds)
-        const latest = points[points.length - 1]
+        const latest = recent[recent.length - 1]
+        if (latest && samples[samples.length - 1]?.sequenceNo !== latest.sequenceNo) samples.push(latest)
+        gpsPointsByTrack.current = new Map([[selectedTrackId, samples]])
+        gpsRecentPointsByTrack.current = new Map([[selectedTrackId, recent]])
+        gpsSampleStrideByTrack.current = new Map([[selectedTrackId, stride]])
+        gpsBoundsByTrack.current = new Map(bounds ? [[selectedTrackId, bounds]] : [])
         if (latest) lastGpsPointByTrack.current.set(selectedTrackId, latest)
         setGpsPointRevision(revision => revision + 1)
       } catch {
@@ -380,8 +396,17 @@ function App() {
       setGpsPointCounts(prev => new Map(prev).set(trackId, (prev.get(trackId) ?? 0) + 1))
       const trackPoints = gpsPointsByTrack.current.get(trackId)
       if (trackPoints) {
-        trackPoints.push(nextPoint)
+        const stride = gpsSampleStrideByTrack.current.get(trackId) ?? 1
+        const lastSample = trackPoints[trackPoints.length - 1]
+        if (nextPoint.sequenceNo % stride === 0) trackPoints.push(nextPoint)
+        else if (lastSample && lastSample.sequenceNo % stride !== 0) trackPoints[trackPoints.length - 1] = nextPoint
+        else trackPoints.push(nextPoint)
         gpsBoundsByTrack.current.set(trackId, extendGpsBounds(gpsBoundsByTrack.current.get(trackId), nextPoint))
+      }
+      const recent = gpsRecentPointsByTrack.current.get(trackId)
+      if (recent) {
+        recent.push(nextPoint)
+        if (recent.length > 8) recent.shift()
       }
       setGpsPointRevision(revision => revision + 1)
     }
@@ -575,8 +600,6 @@ function App() {
         for (const point of batch) mergedBounds = extendGpsBounds(mergedBounds, point)
         mergedPoints.push(...batch)
       }
-      gpsPointsByTrack.current.set(mergedId, mergedPoints)
-      if (mergedBounds) gpsBoundsByTrack.current.set(mergedId, mergedBounds)
       setGpsPointCounts(prev => new Map(prev).set(mergedId, mergedPoints.length))
       setData(prev => ({ ...prev, gpsTracks: [mergedTrack, ...prev.gpsTracks] }))
       setGpsPointRevision(revision => revision + 1)
@@ -1160,7 +1183,7 @@ function App() {
           <div className="section-heading"><div><h2>已保存軌跡</h2><p>依實際開始記錄時間由新到舊排列。</p></div></div>
           {mergeTrackIds.length > 0 && <div className="track-merge-panel"><span>已選取 {mergeTrackIds.length}／2 條軌跡（僅能合併已完成軌跡）</span><div><button className="secondary-button" onClick={() => setMergeTrackIds([])}>取消選取</button><button className="primary-button" onClick={mergeGpsTracks} disabled={mergeTrackIds.length !== 2}>合併成新軌跡</button></div></div>}
           <div className="track-list">{visibleGpsTracks.length ? visibleGpsTracks.map(track => <div className={`track-row ${selectedTrackId === track.id ? 'selected' : ''}`} key={track.id}><div className="track-row-main"><strong>{track.name}</strong><small>{new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}　·　{gpsPointCounts.get(track.id) ?? 0} 個座標點</small></div><span className={`track-state ${track.status === 'recording' ? 'recording' : track.status === 'paused' ? 'paused' : 'completed'}`}>{track.status === 'recording' ? '記錄中' : track.status === 'paused' ? '已暫停' : '已完成'}</span><div className="row-actions"><button className="secondary-button" onClick={() => setSelectedTrackId(track.id)}>查看</button>{track.status === 'completed' && <><button className={mergeTrackIds.includes(track.id) ? 'primary-button' : 'secondary-button'} onClick={() => toggleMergeTrack(track)}>{mergeTrackIds.includes(track.id) ? '已選取' : '選取合併'}</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'gpx')}>GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'kml')}>KML</button><button className="secondary-button" onClick={() => renameGpsTrack(track)}>改名</button></>}<button className="secondary-button" onClick={() => deleteGpsTrack(track)}>刪除</button></div></div>) : <div className="empty-panel"><h3>尚無 GPS 軌跡</h3><p>按「開始記錄」後，裝置會在 LOG TOGETHER 開啟期間收集 GPS 座標。</p></div>}</div>
-          {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">地圖路線（需要網路載入 OpenStreetMap 底圖）</div>{trackMap ? <div className="track-map"><div className="track-map-tiles">{trackMap.tiles.map(tile => tile.url ? <img key={tile.key} src={tile.url} alt="" draggable={false} style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/> : <div key={tile.key} className="track-map-empty-tile" style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/>)}</div><svg viewBox="0 0 768 768" role="img" aria-label="GPS 軌跡地圖路線"><path d={trackMap.path} fill="none" stroke="#176b36" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={trackMap.start.x} cy={trackMap.start.y} r="7" fill="#187a3c" stroke="white" strokeWidth="3"/><circle cx={trackMap.end.x} cy={trackMap.end.y} r="7" fill="#c34a35" stroke="white" strokeWidth="3"/></svg></div> : <p>這條軌跡尚未取得 GPS 座標。</p>}<small className="track-map-attribution">地圖資料 © OpenStreetMap contributors</small></div><div className="track-point-list">{selectedTrackPoints.slice(-8).reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
+          {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">地圖路線（需要網路載入 OpenStreetMap 底圖）</div>{trackMap ? <div className="track-map"><div className="track-map-tiles">{trackMap.tiles.map(tile => tile.url ? <img key={tile.key} src={tile.url} alt="" draggable={false} style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/> : <div key={tile.key} className="track-map-empty-tile" style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/>)}</div><svg viewBox="0 0 768 768" role="img" aria-label="GPS 軌跡地圖路線"><path d={trackMap.path} fill="none" stroke="#176b36" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={trackMap.start.x} cy={trackMap.start.y} r="7" fill="#187a3c" stroke="white" strokeWidth="3"/><circle cx={trackMap.end.x} cy={trackMap.end.y} r="7" fill="#c34a35" stroke="white" strokeWidth="3"/></svg></div> : <p>這條軌跡尚未取得 GPS 座標。</p>}<small className="track-map-attribution">地圖資料 © OpenStreetMap contributors</small></div><div className="track-point-list">{(gpsRecentPointsByTrack.current.get(selectedTrack.id) ?? []).slice().reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
           <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前為前景 GPS 軌跡測試</strong><br/>離開頁面、鎖定螢幕或系統回收應用程式時，定位可能中斷；Android 原生背景服務仍待後續開發及實機驗證；地圖底圖與軌跡合併已加入，仍需實際測試。</span></div>
         </>}
         {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步與備份</h1><p>雲端同步尚未啟用；可先使用完整備份保護本機資料。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>尚未連接雲端</h2><p>目前資料保存在這台裝置。以下備份會包含案件、分區、調查紀錄、照片原始壓縮檔、打卡紀錄、GPS 軌跡、物種名錄及修改歷史。</p><div className="backup-summary"><span>案件 <strong>{data.projects.length}</strong></span><span>調查紀錄 <strong>{data.records.length}</strong></span><span>照片 <strong>{data.photos.length}</strong></span><span>打卡 <strong>{data.attendanceEvents.length}</strong></span><span>GPS 軌跡 <strong>{data.gpsTracks.length}</strong></span></div><div className="backup-actions"><button className="primary-button" onClick={exportLocalBackup}>匯出完整備份</button><label className="secondary-button backup-import-label">選擇備份檔還原<input type="file" accept=".json,application/json" onChange={event => { void importLocalBackup(event.target.files?.[0]); event.target.value = '' }}/></label></div><p className="backup-warning">還原會完整取代本機目前資料，操作前請先匯出一份備份。備份檔可能包含照片，請妥善保管；這不是雲端同步，也不會自動上傳。</p></div></>}
