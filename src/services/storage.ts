@@ -1172,7 +1172,7 @@ export function saveAppData(data: AppData): Promise<void> {
       await writeNativeRelationalData(snapshot, preserveGpsTables)
       lastPersistedNativeSnapshot = {
         ...snapshot,
-        // Retain immutable source-array identities for constant-time unchanged checks.
+        // Retain the source-array identity for constant-time append detection.
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
