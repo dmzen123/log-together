@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, saveAppData, waitForGpsStorageIdle, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -627,6 +627,7 @@ function App() {
     if (name === null) return
     await resetGpsPointAppendFailure()
     setNotice('正在依實際記錄時間分批合併兩條軌跡，請稍候。')
+    await waitForGpsStorageIdle()
     let mergedId = ''
     let mergedTrack: GpsTrack | undefined
     try {
@@ -752,6 +753,7 @@ function App() {
     }
   }
   async function exportLocalBackup() {
+    await waitForGpsStorageIdle()
     const backupData = structuredClone({ ...data, gpsTrackPoints: [] })
     setNotice('正在逐批讀取所有 GPS 座標並建立完整備份，請勿關閉程式。')
     try {
