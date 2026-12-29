@@ -1120,7 +1120,8 @@ export function saveAppData(data: AppData): Promise<void> {
       await appendBrowserGpsChanges(newPoints, data.gpsTracks)
       lastPersistedNativeSnapshot = {
         ...previous,
-        gpsTracks: structuredClone(data.gpsTracks),
+        // Preserve source identity so unrelated saves can keep GPS tables intact.
+        gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
       lastPersistedNonGpsReferences = sourceReferences
@@ -1135,9 +1136,8 @@ export function saveAppData(data: AppData): Promise<void> {
       if (!previous) throw new Error('GPS append baseline is unavailable')
       lastPersistedNativeSnapshot = {
         ...previous,
-        gpsTracks: structuredClone(data.gpsTracks),
-        // Keep the source array identity so the next append can validate its
-        // persisted prefix using constant-time endpoint checks.
+        // Keep source identities for subsequent append and unrelated-save checks.
+        gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
       lastPersistedNonGpsReferences = sourceReferences
