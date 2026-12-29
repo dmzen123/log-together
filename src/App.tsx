@@ -15,9 +15,9 @@ const parseProjectDateRange = (name: string): { startDate: string; endDate: stri
   const toISO = (year: number, month: number, day: number) => {
     const date = new Date(year, month - 1, day)
     if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
-    return \`${year}-\${String(month).padStart(2, '0')}-\${String(day).padStart(2, '0')}\`
+    return String(year) + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0')
   }
-  const range = name.match(/(?:^|\\D)(\\d{3})(\\d{2})(\\d{2})\\s*[-~～至]\\s*(?:(\\d{3}))?(\\d{2})(\\d{2})/)
+  const range = name.match(/(?:^|\D)(\d{3})(\d{2})(\d{2})\s*[-~～至]\s*(?:(\d{3}))?(\d{2})(\d{2})/)
   if (range) {
     const startYear = Number(range[1]) + 1911
     const endYear = Number(range[4] ?? range[1]) + 1911
@@ -25,12 +25,12 @@ const parseProjectDateRange = (name: string): { startDate: string; endDate: stri
     const endDate = toISO(endYear, Number(range[5]), Number(range[6]))
     if (startDate && endDate && endDate >= startDate) return { startDate, endDate }
   }
-  const rocDate = name.match(/(?:^|\\D)(\\d{3})(\\d{2})(\\d{2})(?!\\d)/)
+  const rocDate = name.match(/(?:^|\D)(\d{3})(\d{2})(\d{2})(?!\d)/)
   if (rocDate) {
     const date = toISO(Number(rocDate[1]) + 1911, Number(rocDate[2]), Number(rocDate[3]))
     if (date) return { startDate: date, endDate: date }
   }
-  const westernDate = name.match(/(?:^|\\D)(20\\d{2})[-/](\\d{1,2})[-/](\\d{1,2})/)
+  const westernDate = name.match(/(?:^|\D)(20\d{2})[-/](\d{1,2})[-/](\d{1,2})/)
   if (westernDate) {
     const date = toISO(Number(westernDate[1]), Number(westernDate[2]), Number(westernDate[3]))
     if (date) return { startDate: date, endDate: date }
