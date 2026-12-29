@@ -188,11 +188,11 @@ type NonGpsReferences = Pick<AppData,
 >
 let lastPersistedNonGpsReferences: NonGpsReferences | null = null
 
-function setPersistedGpsPointBaseline(data: AppData): void {
+function setPersistedGpsPointBaseline(data: AppData, committedPointCount = data.gpsTrackPoints.length): void {
   lastPersistedGpsPointsSource = data.gpsTrackPoints
-  lastPersistedGpsPointCount = data.gpsTrackPoints.length
+  lastPersistedGpsPointCount = committedPointCount
   lastPersistedFirstGpsPoint = data.gpsTrackPoints[0]
-  lastPersistedLastGpsPoint = data.gpsTrackPoints[lastPersistedGpsPointCount - 1]
+  lastPersistedLastGpsPoint = data.gpsTrackPoints[committedPointCount - 1]
 }
 
 function getNonGpsReferences(data: AppData): NonGpsReferences {
@@ -1129,6 +1129,7 @@ export function saveAppData(data: AppData): Promise<void> {
     if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
+      const committedPointCount = data.gpsTrackPoints.length
       const newPoints = data.gpsTrackPoints.slice(lastPersistedGpsPointCount)
       await appendBrowserGpsChanges(newPoints, data.gpsTracks)
       lastPersistedNativeSnapshot = {
@@ -1137,14 +1138,15 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      setPersistedGpsPointBaseline(data)
-    lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data, committedPointCount)
+      lastPersistedNonGpsReferences = sourceReferences
       return
     }
 
     if (activeAdapter === 'sqlite' && canAppendGpsOnly(data, sourceReferences)) {
-      // GPS callbacks append immutable points. Persist only the new GPS rows
-      // without normalizing and deep-cloning the entire workspace each time.
+      // GPS callbacks append to one shared array. Capture the commit boundary
+      // before awaiting SQLite so points received during the transaction remain pending.
+      const committedPointCount = data.gpsTrackPoints.length
       await appendNativeGpsChanges(data)
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
@@ -1154,8 +1156,8 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      setPersistedGpsPointBaseline(data)
-    lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data, committedPointCount)
+      lastPersistedNonGpsReferences = sourceReferences
       return
     }
 
@@ -1174,8 +1176,8 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      setPersistedGpsPointBaseline(data)
-    lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data, snapshot.gpsTrackPoints.length)
+      lastPersistedNonGpsReferences = sourceReferences
       return
     }
     if (activeAdapter === 'localstorage') {
@@ -1196,7 +1198,7 @@ export function saveAppData(data: AppData): Promise<void> {
       gpsTracks: data.gpsTracks,
       gpsTrackPoints: data.gpsTrackPoints,
     }
-    setPersistedGpsPointBaseline(data)
+    setPersistedGpsPointBaseline(data, snapshot.gpsTrackPoints.length)
     lastPersistedNonGpsReferences = sourceReferences
   })
   // Keep later saves running even if one earlier write failed; return the
