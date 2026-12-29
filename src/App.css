@@ -168,3 +168,7 @@
 /* Project archive navigation */
 .page-heading-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 @media(max-width:640px){.page-heading-actions{width:100%}.page-heading-actions button{flex:1}}
+
+
+/* Keep member names readable on narrow case cards. */
+.project-card-bottom{flex-wrap:wrap;line-height:1.6}.project-card-bottom span:last-child{min-width:0;overflow-wrap:anywhere}
