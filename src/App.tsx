@@ -319,6 +319,47 @@ function App() {
     setNotice(`${format.toUpperCase()} 軌跡檔已產生`)
   }
 
+  function exportLocalBackup() {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const backup = {
+      format: 'LOG_TOGETHER_LOCAL_BACKUP',
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      appData: data,
+    }
+    const blob = new Blob([JSON.stringify(backup)], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `LOG_TOGETHER_本機完整備份_${timestamp}.json`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setNotice('本機完整備份已匯出；請將備份檔另存到安全位置')
+  }
+
+  async function importLocalBackup(file?: File) {
+    if (!file) return
+    if (!window.confirm('還原備份會以備份檔內容取代這台裝置目前的所有本機資料，包含案件、紀錄、照片、打卡及 GPS 軌跡。確定要繼續嗎？')) return
+    try {
+      const parsed: unknown = JSON.parse(await file.text())
+      if (!parsed || typeof parsed !== 'object') throw new Error('invalid')
+      const envelope = parsed as { format?: unknown; formatVersion?: unknown; appData?: unknown }
+      if (envelope.format !== 'LOG_TOGETHER_LOCAL_BACKUP' || envelope.formatVersion !== 1 || !envelope.appData || typeof envelope.appData !== 'object') throw new Error('invalid')
+      const candidate = envelope.appData as Partial<AppData>
+      const arrayFields: (keyof AppData)[] = ['projects', 'records', 'photos', 'recordHistory', 'attendanceEvents', 'gpsTracks', 'gpsTrackPoints', 'speciesCatalog', 'habitats', 'behaviors']
+      if (candidate.version !== 3 || arrayFields.some(key => !Array.isArray(candidate[key]))) throw new Error('invalid')
+      if (!candidate.projects?.every(item => item && typeof item.id === 'string' && typeof item.name === 'string')) throw new Error('invalid')
+      if (!candidate.records?.every(item => item && typeof item.id === 'string' && typeof item.projectId === 'string' && typeof item.zoneId === 'string' && typeof item.species === 'string')) throw new Error('invalid')
+      if (!candidate.photos?.every(item => item && typeof item.id === 'string' && typeof item.observationId === 'string' && typeof item.localUri === 'string')) throw new Error('invalid')
+      setData(candidate as AppData)
+      setDataLoadFailed(false)
+      setDataReady(true)
+      setNotice('備份資料已載入，正在保存到本機。請勿關閉程式，直到保存完成。')
+    } catch {
+      setNotice('備份檔無法讀取或格式不相容；目前資料沒有變更')
+    }
+  }
+
   function exportWorkbook(source: 'history' | 'attendance') {
     const exportedRecords = filteredHistoryRecords
     const exportedAttendance = filteredAttendanceEvents
@@ -677,7 +718,7 @@ function App() {
           {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">地圖路線（需要網路載入 OpenStreetMap 底圖）</div>{trackMap ? <div className="track-map"><div className="track-map-tiles">{trackMap.tiles.map(tile => tile.url ? <img key={tile.key} src={tile.url} alt="" draggable={false} style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/> : <div key={tile.key} className="track-map-empty-tile" style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/>)}</div><svg viewBox="0 0 768 768" role="img" aria-label="GPS 軌跡地圖路線"><path d={trackMap.path} fill="none" stroke="#176b36" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={trackMap.start.x} cy={trackMap.start.y} r="7" fill="#187a3c" stroke="white" strokeWidth="3"/><circle cx={trackMap.end.x} cy={trackMap.end.y} r="7" fill="#c34a35" stroke="white" strokeWidth="3"/></svg></div> : <p>這條軌跡尚未取得 GPS 座標。</p>}<small className="track-map-attribution">地圖資料 © OpenStreetMap contributors</small></div><div className="track-point-list">{selectedTrackPoints.slice(-8).reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
           <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前為前景 GPS 軌跡測試</strong><br/>離開頁面、鎖定螢幕或系統回收應用程式時，定位可能中斷；Android 原生背景服務仍待後續開發及實機驗證；地圖底圖與軌跡合併已加入，仍需實際測試。</span></div>
         </>}
-        {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步</h1><p>目前為本機資料測試階段，尚未連接雲端。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>尚未連接雲端</h2><p>案件及調查紀錄目前保存在此瀏覽器，後續會接入 SQLite 與 Supabase 手動同步。</p></div></>}
+        {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步與備份</h1><p>雲端同步尚未啟用；可先使用完整備份保護本機資料。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>尚未連接雲端</h2><p>目前資料保存在這台裝置。以下備份會包含案件、分區、調查紀錄、照片原始壓縮檔、打卡紀錄、GPS 軌跡、物種名錄及修改歷史。</p><div className="backup-summary"><span>案件 <strong>{data.projects.length}</strong></span><span>調查紀錄 <strong>{data.records.length}</strong></span><span>照片 <strong>{data.photos.length}</strong></span><span>打卡 <strong>{data.attendanceEvents.length}</strong></span><span>GPS 軌跡 <strong>{data.gpsTracks.length}</strong></span></div><div className="backup-actions"><button className="primary-button" onClick={exportLocalBackup}>匯出完整備份</button><label className="secondary-button backup-import-label">選擇備份檔還原<input type="file" accept=".json,application/json" onChange={event => { void importLocalBackup(event.target.files?.[0]); event.target.value = '' }}/></label></div><p className="backup-warning">還原會完整取代本機目前資料，操作前請先匯出一份備份。備份檔可能包含照片，請妥善保管；這不是雲端同步，也不會自動上傳。</p></div></>}
         {page === 'admin' && <><div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>管理功能</h1><p>管理員可維護本機物種名錄；正式多人權限與 Excel 活頁簿匯入仍待接入。</p></div></div><div className="admin-grid">{[['帳號管理','建立帳號、審核註冊及管理權限','♙'],['物種名錄管理','新增物種與分類資料、停用舊名錄','▦'],['棲地與行為選項','管理調查紀錄使用的選項','☷'],['跨案件統計','查看整體調查成果','▥'],['打卡異常查詢','檢查出差日期的打卡完整性','◷'],['儲存空間管理','查看本機與雲端資料容量','▣']].map(([title,desc,icon]) => <button className="admin-card" key={title} onClick={() => title === '棲地與行為選項' ? manageOptionMenu() : title === '物種名錄管理' ? setSpeciesManagerOpen(!speciesManagerOpen) : title === '跨案件統計' ? setAdminStatsOpen(!adminStatsOpen) : setNotice(title + '功能尚在開發中')}><span>{icon}</span><strong>{title}</strong><small>{desc}</small></button>)}</div>{adminStatsOpen && <section className="admin-stats-panel"><div className="section-heading"><div><h2>跨案件調查統計</h2><p>統計目前儲存在這台裝置的有效調查紀錄，不含已刪除資料。</p></div><button className="text-button" onClick={() => setAdminStatsOpen(false)}>收合</button></div><div className="admin-stat-cards"><div><strong>{projects.length}</strong><span>案件總數</span></div><div><strong>{projectsWithRecords}</strong><span>有調查紀錄的案件</span></div><div><strong>{recordCount}</strong><span>有效紀錄筆數</span></div><div><strong>{uniqueSpeciesCount}</strong><span>物種種類</span></div></div><div className="admin-stats-columns"><section><h3>物種紀錄數量排行</h3>{speciesTotals.length ? <div className="admin-stat-bars">{speciesTotals.map(([species, total]) => <div className="admin-stat-bar-row" key={species}><span>{species}</span><div><i style={{ width: `${Math.max(3, total / speciesTotals[0][1] * 100)}%` }} /></div><b>{total}</b></div>)}</div> : <p className="helper-text">目前沒有有效調查紀錄。</p>}</section><section><h3>案件紀錄筆數</h3>{projectRecordTotals.length ? <div className="admin-project-stat-list">{projectRecordTotals.map(project => <div key={project.id}><span>{project.name}</span><b>{project.count} 筆</b></div>)}</div> : <p className="helper-text">目前尚未建立案件。</p>}</section></div></section>}{speciesManagerOpen && <div className="form-panel species-manager"><h3>物種名錄管理（本機）</h3><div className="species-admin-grid"><label>中文名<input value={speciesDraft.commonName} onChange={e => setSpeciesDraft(prev => ({ ...prev, commonName: e.target.value }))} placeholder="例如：白頭翁"/></label><label>學名<input value={speciesDraft.scientificName} onChange={e => setSpeciesDraft(prev => ({ ...prev, scientificName: e.target.value }))} placeholder="學名"/></label><label>分類／綱<input value={speciesDraft.className} onChange={e => setSpeciesDraft(prev => ({ ...prev, className: e.target.value }))} placeholder="例如：鳥綱"/></label><label>目<input value={speciesDraft.orderName} onChange={e => setSpeciesDraft(prev => ({ ...prev, orderName: e.target.value }))} placeholder="例如：雀形目"/></label><label>科<input value={speciesDraft.family} onChange={e => setSpeciesDraft(prev => ({ ...prev, family: e.target.value }))} placeholder="例如：鵯科"/></label><label>屬<input value={speciesDraft.genus} onChange={e => setSpeciesDraft(prev => ({ ...prev, genus: e.target.value }))}/></label><label>種<input value={speciesDraft.speciesName} onChange={e => setSpeciesDraft(prev => ({ ...prev, speciesName: e.target.value }))}/></label></div><div className="form-actions"><button className="primary-button" onClick={addCatalogSpecies}>加入名錄</button></div><div className="species-manager-list">{data.speciesCatalog.length ? data.speciesCatalog.map(item => <div className="species-manager-row" key={item.id}><span><strong>{item.commonName}</strong><small>{[item.className,item.orderName,item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><button className="secondary-button" onClick={() => toggleCatalogSpecies(item)}>{item.isActive ? '停用' : '重新啟用'}</button></div>) : <p className="helper-text">尚未建立物種名錄。</p>}</div></div>}</>}
         <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前版本：本機資料操作測試版</strong><br/>案件、分區、調查紀錄、打卡及前景 GPS 軌跡可在本機操作；Android 使用加密 SQLite，網頁預覽使用瀏覽器本機資料。正式多人帳號、雲端同步及原生背景定位仍待完成；請勿將此階段當作正式多人資料庫。</span></div>
       </div>
