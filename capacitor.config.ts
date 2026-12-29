@@ -4,6 +4,10 @@ const config: CapacitorConfig = {
   appId: 'io.github.dmzen123.logtogether',
   appName: 'LOG TOGETHER',
   webDir: 'dist',
+  android: {
+    // Required by the background-geolocation plugin to keep Android callbacks alive.
+    useLegacyBridge: true
+  },
   plugins: {
     CapacitorSQLite: {
       androidIsEncryption: true,
