@@ -321,6 +321,7 @@ function App() {
         }
       }
 
+      if (cancelled) return
       if (!navigator.geolocation) {
         if (!cancelled) setNotice('此裝置不支援 GPS 定位，軌跡暫停採集')
         return
