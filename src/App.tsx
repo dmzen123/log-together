@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, saveAppData, waitForGpsStorageIdle, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -135,10 +135,11 @@ function App() {
 
   useEffect(() => {
     let active = true
-    Promise.all([
-      loadAppData({ includeGpsTrackPoints: false }),
-      loadGpsTrackPointCounts(),
-    ]).then(([loaded, counts]) => {
+    ;(async () => {
+      const loaded = await loadAppData({ includeGpsTrackPoints: false })
+      const recoveredTracks = await recoverInterruptedGpsMerges(loaded.gpsTracks)
+      const recoveredData = { ...loaded, gpsTracks: recoveredTracks }
+      const counts = await loadGpsTrackPointCounts()
       if (!active) return
       gpsPointCountsRef.current = counts
       gpsPointsByTrack.current = new Map()
@@ -147,9 +148,9 @@ function App() {
       gpsBoundsByTrack.current = new Map()
       lastGpsPointByTrack.current = new Map()
       setGpsPointCounts(counts)
-      setData(loaded)
+      setData(recoveredData)
       setDataReady(true)
-    }).catch(() => {
+    })().catch(() => {
       if (!active) return
       setNotice('讀取本機資料失敗，為避免覆蓋原始資料，已暫停自動保存；請勿清除瀏覽器資料')
       setDataLoadFailed(true)
@@ -648,7 +649,7 @@ function App() {
       mergedId = createId()
       mergedTrack = {
         id: mergedId,
-        name: name.trim() || defaultName,
+        name: '__LOG_TOGETHER_MERGE_PENDING__:' + (name.trim() || defaultName),
         startedAt: tracks.map(track => track.startedAt).sort()[0],
         endedAt: [...tracks.map(track => track.endedAt ?? track.startedAt)].sort().slice(-1)[0] ?? now,
         status: 'deleted',
@@ -696,7 +697,7 @@ function App() {
         }
       }
       if (outputBatch.length) await appendGpsTrackPoints(outputBatch)
-      const completedTrack: GpsTrack = { ...mergedTrack, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
+      const completedTrack: GpsTrack = { ...mergedTrack, name: name.trim() || defaultName, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
       await saveAppData({ ...data, gpsTracks: [completedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
       const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, written)
       gpsPointCountsRef.current = nextCounts
@@ -711,7 +712,7 @@ function App() {
         try {
           await deleteGpsTrackPointsForTrack(mergedId)
           if (mergedTrack) {
-            const failedTrack: GpsTrack = { ...mergedTrack, status: 'deleted', deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+            const failedTrack: GpsTrack = { ...mergedTrack, name: '合併未完成（已清理）', status: 'deleted', deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
             await saveAppData({ ...data, gpsTracks: [failedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
           }
         } catch {
@@ -765,7 +766,7 @@ function App() {
   }
   async function exportLocalBackup() {
     await waitForGpsStorageIdle()
-    const backupData = structuredClone({ ...data, gpsTrackPoints: [] })
+    const backupData = structuredClone({ ...data, gpsTracks: data.gpsTracks.filter(track => !isGpsMergePending(track)), gpsTrackPoints: [] })
     setNotice('正在逐批讀取所有 GPS 座標並建立完整備份，請勿關閉程式。')
     try {
       const cutoffs = await Promise.all(backupData.gpsTracks.map(track => loadGpsTrackLastPoint(track.id)))
@@ -876,10 +877,10 @@ function App() {
       if (!window.confirm('備份檔格式與資料關聯檢查通過。還原會取代這台裝置目前的所有本機資料，包含案件、紀錄、照片、打卡及 GPS 軌跡。建議先匯出目前資料備份。確定要繼續嗎？')) return
       setNotice('正在驗證並保存備份資料，請勿關閉程式。')
       await saveAppData(candidate as AppData)
-      const [restored, restoredCounts] = await Promise.all([
-        loadAppData({ includeGpsTrackPoints: false }),
-        loadGpsTrackPointCounts(),
-      ])
+      const loadedRestored = await loadAppData({ includeGpsTrackPoints: false })
+      const restoredTracks = await recoverInterruptedGpsMerges(loadedRestored.gpsTracks)
+      const restored = { ...loadedRestored, gpsTracks: restoredTracks }
+      const restoredCounts = await loadGpsTrackPointCounts()
       await resetGpsPointAppendFailure()
       gpsPointCountsRef.current = restoredCounts
       gpsPointsByTrack.current = new Map()
