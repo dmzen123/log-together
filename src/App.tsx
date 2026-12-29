@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint } from './services/storage'
+import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 
 type Page = 'home' | 'projects' | 'zones' | 'records' | 'history' | 'checkins' | 'tracks' | 'sync' | 'admin'
 const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
@@ -60,6 +60,8 @@ function App() {
   const [speciesFilters, setSpeciesFilters] = useState({ className: '', orderName: '', family: '' })
   const [speciesDraft, setSpeciesDraft] = useState({ commonName: '', scientificName: '', className: '', orderName: '', family: '', genus: '', speciesName: '' })
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
+  const [recordPhotoDraft, setRecordPhotoDraft] = useState<ObservationPhoto[]>([])
+  const [photoProcessing, setPhotoProcessing] = useState(false)
   const [recordDraft, setRecordDraft] = useState({ species: '', count: '1', latitude: null as number | null, longitude: null as number | null, gpsAccuracyM: null as number | null, altitudeM: null as number | null, direction: '', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
 
   useEffect(() => {
@@ -488,12 +490,14 @@ function App() {
   }
   function openNewRecord() {
     setEditingRecordId(null)
+    setRecordPhotoDraft([])
     setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, altitudeM: null, direction: '', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
     setUnknownSpeciesConfirmed('')
     setRecordForm(true)
   }
   function editRecord(record: SurveyRecord) {
     setEditingRecordId(record.id)
+    setRecordPhotoDraft(data.photos.filter(photo => photo.observationId === record.id))
     setRecordDraft({ species: record.species, count: String(record.count), latitude: record.latitude ?? null, longitude: record.longitude ?? null, gpsAccuracyM: record.gpsAccuracyM ?? null, altitudeM: record.altitudeM ?? null, direction: record.direction ?? '', surveyDate: record.surveyDate, surveyTime: record.surveyTime, habitat: record.habitat, behavior: record.behavior, notes: record.notes })
     setRecordForm(true)
   }
@@ -508,6 +512,46 @@ function App() {
       error => setNotice(error.code === error.PERMISSION_DENIED ? '定位權限遭拒，仍可不含 GPS 保存紀錄' : '目前無法取得 GPS，仍可不含座標保存紀錄'),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     )
+  }
+  async function addRecordPhotos(files: FileList | null) {
+    if (!files?.length) return
+    const remaining = 3 - recordPhotoDraft.length
+    if (remaining <= 0) { setNotice('每筆調查紀錄最多附加 3 張照片'); return }
+    const selected = Array.from(files).slice(0, remaining)
+    setPhotoProcessing(true)
+    try {
+      const prepared: ObservationPhoto[] = []
+      for (const file of selected) {
+        if (!file.type.startsWith('image/')) continue
+        const image = await createImageBitmap(file)
+        const maxDimension = 1600
+        const scale = Math.min(1, maxDimension / Math.max(image.width, image.height))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(image.width * scale))
+        canvas.height = Math.max(1, Math.round(image.height * scale))
+        const context = canvas.getContext('2d')
+        if (!context) { image.close(); throw new Error('無法處理照片') }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height)
+        image.close()
+        const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error('照片壓縮失敗')), 'image/jpeg', 0.76))
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('照片讀取失敗'))
+          reader.onerror = () => reject(new Error('照片讀取失敗'))
+          reader.readAsDataURL(blob)
+        })
+        prepared.push({ id: createId(), observationId: editingRecordId ?? '', localUri: dataUrl, mimeType: 'image/jpeg', fileSizeBytes: blob.size, createdAt: new Date().toISOString() })
+      }
+      setRecordPhotoDraft(prev => [...prev, ...prepared].slice(0, 3))
+      setNotice(prepared.length ? `已加入 ${prepared.length} 張壓縮照片（每筆最多 3 張）` : '沒有可加入的圖片')
+    } catch {
+      setNotice('照片處理失敗，請改選其他照片')
+    } finally {
+      setPhotoProcessing(false)
+    }
+  }
+  function removeRecordPhoto(photoId: string) {
+    setRecordPhotoDraft(prev => prev.filter(photo => photo.id !== photoId))
   }
   function saveRecord() {
     if (!selectedProject || !selectedZone) { setNotice('請先選擇案件及分區'); return false }
@@ -524,16 +568,19 @@ function App() {
       const updated: SurveyRecord = { ...existing, ...recordDraft, count: amount, species: recordDraft.species.trim(), updatedAt: now }
       const before = { ...existing }; delete before.deletedAt
       const after = { ...updated }; delete after.deletedAt
-      setData(prev => ({ ...prev, records: prev.records.map(r => r.id === editingRecordId ? updated : r), recordHistory: [...prev.recordHistory, { id: createId(), recordId: editingRecordId, changedAt: now, before, after }] }))
+      const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: editingRecordId }))
+      setData(prev => ({ ...prev, records: prev.records.map(r => r.id === editingRecordId ? updated : r), photos: [...prev.photos.filter(photo => photo.observationId !== editingRecordId), ...savedPhotos], recordHistory: [...prev.recordHistory, { id: createId(), recordId: editingRecordId, changedAt: now, before, after }] }))
       setNotice('調查紀錄已更新，修改歷史已保存')
       setRecordForm(false)
       return true
     } else {
       const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...recordDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
-      setData(prev => ({ ...prev, records: [record, ...prev.records] }))
+      const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: record.id }))
+      setData(prev => ({ ...prev, records: [record, ...prev.records], photos: [...prev.photos, ...savedPhotos] }))
       setNotice('調查紀錄已保存到此瀏覽器')
       // 新增紀錄後留在同一個分區，準備輸入下一筆；日期與時間重新讀取。
         setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, altitudeM: null, direction: '', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
+        setRecordPhotoDraft([])
     }
     return true
   }
@@ -609,7 +656,7 @@ function App() {
           {selectedProject ? <><div className="section-heading"><div><h2>調查分區</h2><p>分區依照設定順序排列。</p></div><button className="primary-button" onClick={() => setZoneForm(true)}>＋ 新增分區</button></div>{zoneForm && <div className="form-panel"><h3>新增分區</h3><label>分區名稱<input value={zoneName} onChange={e => setZoneName(e.target.value)} placeholder="例如：大雪山基地"/></label><div className="form-actions"><button className="secondary-button" onClick={() => setZoneForm(false)}>取消</button><button className="primary-button" onClick={addZone}>保存分區</button></div></div>}<div className="project-list">{[...selectedProject.zones].sort((a,b) => a.sortOrder-b.sortOrder).map((z, i) => <div className="project-row" key={z.id}><div className="project-symbol">⌖</div><div className="project-info"><h3>{z.name}</h3><p>{records.filter(r => r.zoneId === z.id).length} 筆調查紀錄</p></div><div className="row-actions"><button className="outline-button" onClick={() => { setSelectedZoneId(z.id); setPage('records') }}>進入分區 →</button><button className="secondary-button" onClick={() => moveZone(z.id, -1)} disabled={i === 0}>上移</button><button className="secondary-button" onClick={() => moveZone(z.id, 1)} disabled={i === selectedProject.zones.length - 1}>下移</button><button className="secondary-button" onClick={() => renameZone(z)}>改名</button><button className="secondary-button" onClick={() => deleteZone(z)}>刪除</button></div></div>)}</div></> : <div className="empty-panel"><p>請先從我的案件選擇案件。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
         {page === 'records' && <><div className="page-heading"><div><div className="eyebrow">OBSERVATION RECORDS</div><h1>調查紀錄</h1><p>{selectedProject?.name ?? '尚未選擇案件'} ／ {selectedZone?.name ?? '尚未選擇分區'}</p></div><button className="primary-button" onClick={openNewRecord} disabled={!selectedProject || !selectedZone}>＋ 新增紀錄</button></div>
-          {recordForm && <div className="form-panel"><h3>{editingRecordId ? '修改調查紀錄' : '新增調查紀錄'}</h3><p className="form-context">{selectedProject?.name} ／ {selectedZone?.name}</p><div className="record-entry-grid"><label className="species-field">物種名稱<div className="species-input-row"><input list="known-species-list" value={recordDraft.species} onChange={e => { setRecordDraft({ ...recordDraft, species: e.target.value }); setUnknownSpeciesConfirmed('') }} placeholder="輸入物種名稱或學名"/><button type="button" className="outline-button" onClick={openSpeciesPicker}>分類查找</button></div><datalist id="known-species-list">{knownSpecies.map(name => <option key={name} value={name}/>)}</datalist><small>可輸入中文名或學名，也可依分類查找。</small>{recordDraft.species.trim() && !activeCatalog.some(item => item.commonName.toLowerCase() === recordDraft.species.trim().toLowerCase() || (item.scientificName && item.scientificName.toLowerCase() === recordDraft.species.trim().toLowerCase())) && !records.some(item => !item.deletedAt && item.species.toLowerCase() === recordDraft.species.trim().toLowerCase()) && <div className="unknown-species-confirm"><small>名錄中找不到「{recordDraft.species.trim()}」</small><button type="button" className="outline-button" onClick={() => { setUnknownSpeciesConfirmed(recordDraft.species.trim()); setNotice('已確認以未知物種名稱記錄；不會自動新增到正式名錄') }}>{unknownSpeciesConfirmed === recordDraft.species.trim() ? '已確認記錄此物種' : '記錄此物種'}</button></div>}</label><label className="count-field">數量<input type="number" min="1" step="1" value={recordDraft.count} onChange={e => setRecordDraft({ ...recordDraft, count: e.target.value })}/></label><label>調查日期<input type="date" value={recordDraft.surveyDate} onChange={e => setRecordDraft({ ...recordDraft, surveyDate: e.target.value })}/></label><label>調查時間<input type="time" value={recordDraft.surveyTime} onChange={e => setRecordDraft({ ...recordDraft, surveyTime: e.target.value })}/></label><label>棲地（選填）<select value={recordDraft.habitat} onChange={e => setRecordDraft({ ...recordDraft, habitat: e.target.value })}><option value="">請選擇</option>{data.habitats.map(item => <option key={item} value={item}>{item}</option>)}</select></label><label>行為（選填）<select value={recordDraft.behavior} onChange={e => setRecordDraft({ ...recordDraft, behavior: e.target.value, ...(e.target.value === '飛行' ? {} : { altitudeM: null, direction: '' }) })}><option value="">請選擇</option>{data.behaviors.map(item => <option key={item} value={item}>{item}</option>)}</select></label>{recordDraft.behavior === '飛行' && <><label>飛行海拔（公尺，選填）<input type="number" min="0" step="1" value={recordDraft.altitudeM ?? ''} onChange={e => setRecordDraft({ ...recordDraft, altitudeM: e.target.value === '' ? null : Number(e.target.value) })} placeholder="例如：120"/></label><label>飛行方向（選填）<input value={recordDraft.direction} onChange={e => setRecordDraft({ ...recordDraft, direction: e.target.value })} placeholder="例如：東北或 045°"/></label></>}</div><div className="gps-entry-row"><div><small>GPS 座標</small><strong>{recordDraft.latitude !== null && recordDraft.longitude !== null ? recordDraft.latitude.toFixed(6) + ', ' + recordDraft.longitude.toFixed(6) : '尚未定位'}</strong>{recordDraft.gpsAccuracyM !== null && <small>精度約 ±{Math.round(recordDraft.gpsAccuracyM)} 公尺</small>}</div><button type="button" className="outline-button" onClick={captureRecordGPS}>取得目前位置</button></div><label>備註（選填）<textarea value={recordDraft.notes} onChange={e => setRecordDraft({ ...recordDraft, notes: e.target.value })} rows={3}/></label><div className="form-actions"><button className="secondary-button" onClick={finishRecordEntry}>取消</button>{editingRecordId ? <button className="primary-button" onClick={saveRecord}>保存修改</button> : <><button className="secondary-button" onClick={saveRecord}>儲存繼續</button><button className="primary-button" onClick={() => { if (saveRecord()) setRecordForm(false) }}>完成儲存</button></>}</div></div>}
+          {recordForm && <div className="form-panel"><h3>{editingRecordId ? '修改調查紀錄' : '新增調查紀錄'}</h3><p className="form-context">{selectedProject?.name} ／ {selectedZone?.name}</p><div className="record-entry-grid"><label className="species-field">物種名稱<div className="species-input-row"><input list="known-species-list" value={recordDraft.species} onChange={e => { setRecordDraft({ ...recordDraft, species: e.target.value }); setUnknownSpeciesConfirmed('') }} placeholder="輸入物種名稱或學名"/><button type="button" className="outline-button" onClick={openSpeciesPicker}>分類查找</button></div><datalist id="known-species-list">{knownSpecies.map(name => <option key={name} value={name}/>)}</datalist><small>可輸入中文名或學名，也可依分類查找。</small>{recordDraft.species.trim() && !activeCatalog.some(item => item.commonName.toLowerCase() === recordDraft.species.trim().toLowerCase() || (item.scientificName && item.scientificName.toLowerCase() === recordDraft.species.trim().toLowerCase())) && !records.some(item => !item.deletedAt && item.species.toLowerCase() === recordDraft.species.trim().toLowerCase()) && <div className="unknown-species-confirm"><small>名錄中找不到「{recordDraft.species.trim()}」</small><button type="button" className="outline-button" onClick={() => { setUnknownSpeciesConfirmed(recordDraft.species.trim()); setNotice('已確認以未知物種名稱記錄；不會自動新增到正式名錄') }}>{unknownSpeciesConfirmed === recordDraft.species.trim() ? '已確認記錄此物種' : '記錄此物種'}</button></div>}</label><label className="count-field">數量<input type="number" min="1" step="1" value={recordDraft.count} onChange={e => setRecordDraft({ ...recordDraft, count: e.target.value })}/></label><label>調查日期<input type="date" value={recordDraft.surveyDate} onChange={e => setRecordDraft({ ...recordDraft, surveyDate: e.target.value })}/></label><label>調查時間<input type="time" value={recordDraft.surveyTime} onChange={e => setRecordDraft({ ...recordDraft, surveyTime: e.target.value })}/></label><label>棲地（選填）<select value={recordDraft.habitat} onChange={e => setRecordDraft({ ...recordDraft, habitat: e.target.value })}><option value="">請選擇</option>{data.habitats.map(item => <option key={item} value={item}>{item}</option>)}</select></label><label>行為（選填）<select value={recordDraft.behavior} onChange={e => setRecordDraft({ ...recordDraft, behavior: e.target.value, ...(e.target.value === '飛行' ? {} : { altitudeM: null, direction: '' }) })}><option value="">請選擇</option>{data.behaviors.map(item => <option key={item} value={item}>{item}</option>)}</select></label>{recordDraft.behavior === '飛行' && <><label>飛行海拔（公尺，選填）<input type="number" min="0" step="1" value={recordDraft.altitudeM ?? ''} onChange={e => setRecordDraft({ ...recordDraft, altitudeM: e.target.value === '' ? null : Number(e.target.value) })} placeholder="例如：120"/></label><label>飛行方向（選填）<input value={recordDraft.direction} onChange={e => setRecordDraft({ ...recordDraft, direction: e.target.value })} placeholder="例如：東北或 045°"/></label></>}</div><div className="gps-entry-row"><div><small>GPS 座標</small><strong>{recordDraft.latitude !== null && recordDraft.longitude !== null ? recordDraft.latitude.toFixed(6) + ', ' + recordDraft.longitude.toFixed(6) : '尚未定位'}</strong>{recordDraft.gpsAccuracyM !== null && <small>精度約 ±{Math.round(recordDraft.gpsAccuracyM)} 公尺</small>}</div><button type="button" className="outline-button" onClick={captureRecordGPS}>取得目前位置</button></div><label>備註（選填）<textarea value={recordDraft.notes} onChange={e => setRecordDraft({ ...recordDraft, notes: e.target.value })} rows={3}/></label><div className="record-photo-section"><div><strong>照片（選填，最多 3 張）</strong><small>照片會自動縮小至最長邊 1600px，降低本機容量；目前僅保存在這台裝置。</small></div><label className="photo-add-button">{photoProcessing ? '照片處理中…' : '＋ 加入照片'}<input type="file" accept="image/*" multiple disabled={photoProcessing || recordPhotoDraft.length >= 3} onChange={event => { void addRecordPhotos(event.target.files); event.currentTarget.value = '' }}/></label>{recordPhotoDraft.length > 0 && <div className="record-photo-grid">{recordPhotoDraft.map(photo => <div className="record-photo-item" key={photo.id}><img src={photo.localUri} alt="調查照片預覽"/><button type="button" onClick={() => removeRecordPhoto(photo.id)} aria-label="移除照片">×</button><small>{(photo.fileSizeBytes / 1024).toFixed(0)} KB</small></div>)}</div>}</div><div className="form-actions"><button className="secondary-button" onClick={finishRecordEntry}>取消</button>{editingRecordId ? <button className="primary-button" onClick={saveRecord}>保存修改</button> : <><button className="secondary-button" onClick={saveRecord}>儲存繼續</button><button className="primary-button" onClick={() => { if (saveRecord()) setRecordForm(false) }}>完成儲存</button></>}</div></div>}
           {speciesPickerOpen && <div className="form-panel species-picker"><div className="species-picker-heading"><h3>依分類查找物種</h3><button className="secondary-button" onClick={() => setSpeciesPickerOpen(false)}>關閉</button></div>{activeCatalog.length ? <><div className="species-filter-grid"><label>分類／綱<select value={speciesFilters.className} onChange={e => setSpeciesFilters({ className: e.target.value, orderName: '', family: '' })}><option value="">全部分類</option>{catalogClasses.map(value => <option key={value}>{value}</option>)}</select></label><label>目<select value={speciesFilters.orderName} onChange={e => setSpeciesFilters(prev => ({ ...prev, orderName: e.target.value, family: '' }))}><option value="">全部目</option>{catalogOrders.map(value => <option key={value}>{value}</option>)}</select></label><label>科<select value={speciesFilters.family} onChange={e => setSpeciesFilters(prev => ({ ...prev, family: e.target.value }))}><option value="">全部科</option>{catalogFamilies.map(value => <option key={value}>{value}</option>)}</select></label></div><div className="species-picker-list">{catalogMatches.map(item => <button key={item.id} className="species-choice" onClick={() => chooseCatalogSpecies(item)}><span><strong>{item.commonName}</strong><small>{[item.className, item.orderName, item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><b>選取</b></button>)}</div></> : <p className="helper-text">目前名錄尚無物種資料。管理員可先在「管理功能 → 物種名錄」新增名錄，或直接輸入未知物種名稱保存。</p>}</div>}
           {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>新增第一筆物種觀察紀錄。</p><button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button></div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
