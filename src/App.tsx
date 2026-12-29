@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -91,6 +91,7 @@ function App() {
   const gpsRecordingTrackIdRef = useRef<string | null>(null)
   const gpsStartPendingRef = useRef(false)
   const [gpsPointRevision, setGpsPointRevision] = useState(0)
+  const [gpsPointCounts, setGpsPointCounts] = useState<Map<string, number>>(new Map())
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
   const gpsBoundsByTrack = useRef(new Map<string, GpsProjectedBounds>())
@@ -132,25 +133,17 @@ function App() {
 
   useEffect(() => {
     let active = true
-    loadAppData().then(loaded => {
+    Promise.all([
+      loadAppData({ includeGpsTrackPoints: false }),
+      loadGpsTrackPointCounts(),
+    ]).then(([loaded, counts]) => {
       if (!active) return
-      const latestPoints = new Map<string, GpsTrackPoint>()
-      const pointsByTrack = new Map<string, GpsTrackPoint[]>()
-      const boundsByTrack = new Map<string, GpsProjectedBounds>()
-      for (const point of loaded.gpsTrackPoints) {
-        const trackPoints = pointsByTrack.get(point.trackId) ?? []
-        trackPoints.push(point)
-        pointsByTrack.set(point.trackId, trackPoints)
-        boundsByTrack.set(point.trackId, extendGpsBounds(boundsByTrack.get(point.trackId), point))
-        const previous = latestPoints.get(point.trackId)
-        if (!previous || point.sequenceNo > previous.sequenceNo) latestPoints.set(point.trackId, point)
-      }
-      lastGpsPointByTrack.current = latestPoints
-      gpsTrackPointsRef.current = loaded.gpsTrackPoints
-      gpsPointsByTrack.current = pointsByTrack
-      gpsBoundsByTrack.current = boundsByTrack
+      gpsTrackPointsRef.current = []
+      gpsPointsByTrack.current = new Map()
+      gpsBoundsByTrack.current = new Map()
+      lastGpsPointByTrack.current = new Map()
+      setGpsPointCounts(counts)
       setData(loaded)
-      setGpsPointRevision(revision => revision + 1)
       setDataReady(true)
     }).catch(() => {
       if (!active) return
@@ -163,7 +156,7 @@ function App() {
 
   useEffect(() => {
     if (!dataReady || dataLoadFailed) return
-    saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
+    saveAppData(data, { preserveGpsPoints: true }).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady, dataLoadFailed])
 
   const projects = data.projects
@@ -245,10 +238,7 @@ function App() {
   const activeTrackId = activeTrack?.id
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
-  // Build counts in one pass instead of rescanning every GPS point once per visible track.
-  const gpsPointCounts = useMemo(() => (
-    new Map(Array.from(gpsPointsByTrack.current, ([trackId, points]) => [trackId, points.length]))
-  ), [gpsPointRevision])
+  // Counts are read from the storage index; track point arrays are loaded only on demand.
   const visibleGpsTracks = useMemo(() => (
     data.gpsTracks
       .filter(track => track.status !== 'deleted')
@@ -262,6 +252,36 @@ function App() {
       ? gpsPointsByTrack.current.get(selectedTrack.id) ?? []
       : []
   ), [page, selectedTrack?.id, gpsPointRevision])
+  useEffect(() => {
+    if (!dataReady || page !== 'tracks' || !selectedTrackId) return
+    let cancelled = false
+    const loadSelectedTrack = async () => {
+      try {
+        const points: GpsTrackPoint[] = []
+        const pageSize = 2000
+        let offset = 0
+        while (true) {
+          const batch = await loadGpsTrackPoints(selectedTrackId, offset, pageSize)
+          if (cancelled) return
+          points.push(...batch)
+          if (batch.length < pageSize) break
+          offset += batch.length
+        }
+        if (cancelled) return
+        gpsPointsByTrack.current.set(selectedTrackId, points)
+        let bounds: GpsProjectedBounds | undefined
+        for (const point of points) bounds = extendGpsBounds(bounds, point)
+        if (bounds) gpsBoundsByTrack.current.set(selectedTrackId, bounds)
+        const latest = points[points.length - 1]
+        if (latest) lastGpsPointByTrack.current.set(selectedTrackId, latest)
+        setGpsPointRevision(revision => revision + 1)
+      } catch {
+        if (!cancelled) setNotice('讀取這條 GPS 軌跡失敗；原始座標仍保留在本機，請稍後重試')
+      }
+    }
+    void loadSelectedTrack()
+    return () => { cancelled = true }
+  }, [dataReady, page, selectedTrackId])
   const trackMap = useMemo(() => {
     if (page !== 'tracks' || !selectedTrackPoints.length) return null
     const bounds = selectedTrack ? gpsBoundsByTrack.current.get(selectedTrack.id) : undefined
@@ -323,11 +343,6 @@ function App() {
     gpsStartPendingRef.current = false
     gpsRecordingTrackIdRef.current = trackId
     let latestPoint: GpsTrackPoint | undefined
-    for (const savedPoint of gpsPointsByTrack.current.get(trackId) ?? []) {
-      if (!latestPoint || savedPoint.sequenceNo > latestPoint.sequenceNo) latestPoint = savedPoint
-    }
-    if (latestPoint) lastGpsPointByTrack.current.set(trackId, latestPoint)
-    else lastGpsPointByTrack.current.delete(trackId)
     let cancelled = false
     let webWatchId: number | null = null
     let nativeWatcherId: string | null = null
@@ -359,12 +374,15 @@ function App() {
       if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
-      const trackPoints = gpsPointsByTrack.current.get(trackId) ?? []
-      trackPoints.push(nextPoint)
-      gpsPointsByTrack.current.set(trackId, trackPoints)
-      gpsTrackPointsRef.current.push(nextPoint)
-      gpsBoundsByTrack.current.set(trackId, extendGpsBounds(gpsBoundsByTrack.current.get(trackId), nextPoint))
-      setData(prev => ({ ...prev, gpsTrackPoints: gpsTrackPointsRef.current }))
+      void appendGpsTrackPoints([nextPoint]).catch(() => {
+        setNotice('GPS 座標寫入失敗，請先停止軌跡並保留本機資料；系統已自動重試')
+      })
+      setGpsPointCounts(prev => new Map(prev).set(trackId, (prev.get(trackId) ?? 0) + 1))
+      const trackPoints = gpsPointsByTrack.current.get(trackId)
+      if (trackPoints) {
+        trackPoints.push(nextPoint)
+        gpsBoundsByTrack.current.set(trackId, extendGpsBounds(gpsBoundsByTrack.current.get(trackId), nextPoint))
+      }
       setGpsPointRevision(revision => revision + 1)
     }
 
@@ -424,7 +442,15 @@ function App() {
       }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
     }
 
-    void startWatcher()
+    void loadGpsTrackLastPoint(trackId).then(point => {
+      if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
+      latestPoint = point ?? undefined
+      if (latestPoint) lastGpsPointByTrack.current.set(trackId, latestPoint)
+      else lastGpsPointByTrack.current.delete(trackId)
+      startWatcher()
+    }).catch(() => {
+      if (!cancelled) setNotice('無法讀取軌跡最後一筆座標，為避免序號錯亂已暫停定位')
+    })
     return () => {
       cancelled = true
       if (gpsRecordingTrackIdRef.current === trackId) gpsRecordingTrackIdRef.current = null
