@@ -908,11 +908,16 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   const previousReferences = lastPersistedNonGpsReferences
   if (!previous || !previousReferences || !sameNonGpsReferences(sourceReferences, previousReferences)) return false
 
-  // GPS points are append-only in the current UI. Keep a structural prefix
-  // check as a safety net for imports/restores that replace or edit old points.
-  if (snapshot.gpsTrackPoints.length < previous.gpsTrackPoints.length) return false
-  const existingPoints = snapshot.gpsTrackPoints.slice(0, previous.gpsTrackPoints.length)
-  if (JSON.stringify(existingPoints) !== JSON.stringify(previous.gpsTrackPoints)) return false
+  // The UI only appends immutable point objects. Checking the first and last
+  // persisted objects detects a replaced history without scanning/serializing
+  // the entire track on every GPS callback. Imports/restores replace other
+  // workspace references and therefore take the full-write path.
+  const previousPointCount = previous.gpsTrackPoints.length
+  if (snapshot.gpsTrackPoints.length < previousPointCount) return false
+  if (previousPointCount > 0 && (
+    snapshot.gpsTrackPoints[0] !== previous.gpsTrackPoints[0] ||
+    snapshot.gpsTrackPoints[previousPointCount - 1] !== previous.gpsTrackPoints[previousPointCount - 1]
+  )) return false
 
   const currentTrackIds = new Set(snapshot.gpsTracks.map(track => track.id))
   if (previous.gpsTracks.some(track => !currentTrackIds.has(track.id))) return false
@@ -991,7 +996,7 @@ export async function loadAppData(): Promise<AppData> {
         throw new Error('Local database migration status is invalid; saved data was not replaced')
       }
       const saved = await readNativeRelationalData()
-      lastPersistedNativeSnapshot = structuredClone(saved)
+      lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTrackPoints: saved.gpsTrackPoints }
       lastPersistedNonGpsReferences = getNonGpsReferences(saved)
       activeAdapter = 'sqlite'
       return saved
@@ -1002,7 +1007,7 @@ export async function loadAppData(): Promise<AppData> {
     const saved = await readNativeSnapshot()
     const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
     await writeNativeRelationalData(initial)
-    lastPersistedNativeSnapshot = structuredClone(initial)
+    lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTrackPoints: initial.gpsTrackPoints }
     lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'sqlite'
     return initial
@@ -1030,15 +1035,33 @@ export async function loadAppData(): Promise<AppData> {
 
 export function saveAppData(data: AppData): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
-  const snapshot = structuredClone(normalizeAppData(data))
   const write = appDataSaveQueue.then(async () => {
-    if (activeAdapter === 'sqlite') {
-      if (canAppendGpsOnly(snapshot, sourceReferences)) {
-        await appendNativeGpsChanges(snapshot)
-      } else {
-        await writeNativeRelationalData(snapshot)
+    if (activeAdapter === 'sqlite' && canAppendGpsOnly(data, sourceReferences)) {
+      // GPS callbacks append immutable points. Persist only the new GPS rows
+      // without normalizing and deep-cloning the entire workspace each time.
+      await appendNativeGpsChanges(data)
+      const previous = lastPersistedNativeSnapshot
+      if (!previous) throw new Error('GPS append baseline is unavailable')
+      lastPersistedNativeSnapshot = {
+        ...previous,
+        gpsTracks: structuredClone(data.gpsTracks),
+        // Keep the source array identity so the next append can validate its
+        // persisted prefix using constant-time endpoint checks.
+        gpsTrackPoints: data.gpsTrackPoints,
       }
-      lastPersistedNativeSnapshot = structuredClone(snapshot)
+      lastPersistedNonGpsReferences = sourceReferences
+      return
+    }
+
+    // Full normalization and cloning remain for non-GPS edits, imports,
+    // restores, and browser storage. Keep this work off the frequent GPS path.
+    const snapshot = structuredClone(normalizeAppData(data))
+    if (activeAdapter === 'sqlite') {
+      await writeNativeRelationalData(snapshot)
+      lastPersistedNativeSnapshot = {
+        ...snapshot,
+        gpsTrackPoints: data.gpsTrackPoints,
+      }
       lastPersistedNonGpsReferences = sourceReferences
       return
     }
