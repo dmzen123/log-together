@@ -304,6 +304,12 @@ function App() {
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
+    let latestPoint: GpsTrackPoint | undefined
+    for (const savedPoint of data.gpsTrackPoints) {
+      if (savedPoint.trackId === trackId && (!latestPoint || savedPoint.sequenceNo > latestPoint.sequenceNo)) latestPoint = savedPoint
+    }
+    if (latestPoint) lastGpsPointByTrack.current.set(trackId, latestPoint)
+    else lastGpsPointByTrack.current.delete(trackId)
     let cancelled = false
     let webWatchId: number | null = null
     let nativeWatcherId: string | null = null
@@ -324,12 +330,12 @@ function App() {
         altitudeM: location.altitude, accuracyM: location.accuracy,
         speedMps: location.speed, headingDegrees: location.bearing,
       }
+      const current = lastGpsPointByTrack.current.get(trackId)
+      if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
+      const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
+      lastGpsPointByTrack.current.set(trackId, nextPoint)
       setData(prev => {
         if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
-        const current = lastGpsPointByTrack.current.get(trackId)
-        if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
-        const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
-        lastGpsPointByTrack.current.set(trackId, nextPoint)
         return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, nextPoint] }
       })
     }
