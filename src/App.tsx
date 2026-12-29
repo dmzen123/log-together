@@ -261,17 +261,28 @@ function App() {
     let cancelled = false
     const loadSelectedTrack = async () => {
       try {
-        const pointCount = gpsPointCounts.get(selectedTrackId) ?? 0
-        const stride = Math.max(1, Math.ceil(pointCount / 2500))
+        const initialPointCount = Math.max(
+          gpsPointCounts.get(selectedTrackId) ?? 0,
+          gpsPointCountsRef.current.get(selectedTrackId) ?? 0,
+        )
+        const stride = Math.max(1, Math.ceil(initialPointCount / 2500))
         const samples: GpsTrackPoint[] = []
         const recent: GpsTrackPoint[] = []
         let bounds: GpsProjectedBounds | undefined
         const pageSize = 2000
         let offset = 0
         let afterSequenceNo = -1
-        while (offset < pointCount) {
+        let noProgressRetries = 0
+        while (offset < Math.max(initialPointCount, gpsPointCountsRef.current.get(selectedTrackId) ?? 0)) {
           const batch = await loadGpsTrackPointsAfter(selectedTrackId, afterSequenceNo, pageSize)
           if (cancelled) return
+          if (!batch.length) {
+            noProgressRetries += 1
+            if (noProgressRetries > 20) throw new Error('GPS points did not become readable')
+            await new Promise<void>(resolve => window.setTimeout(resolve, 100))
+            continue
+          }
+          noProgressRetries = 0
           for (let index = 0; index < batch.length; index += 1) {
             const point = batch[index]
             const globalIndex = offset + index
@@ -280,10 +291,8 @@ function App() {
             recent.push(point)
             if (recent.length > 8) recent.shift()
           }
-          if (!batch.length) break
           offset += batch.length
           afterSequenceNo = batch[batch.length - 1].sequenceNo
-          if (batch.length < pageSize) break
         }
         if (cancelled) return
         const latest = recent[recent.length - 1]
@@ -561,8 +570,8 @@ function App() {
     setNotice('軌跡已暫停，已記錄的座標會保留')
   }
   function resumeGpsTrack(track: GpsTrack) {
-    resetGpsPointAppendFailure()
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
+    resetGpsPointAppendFailure()
     gpsRecordingTrackIdRef.current = track.id
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
     setSelectedTrackId(track.id)
@@ -790,6 +799,7 @@ function App() {
         loadAppData({ includeGpsTrackPoints: false }),
         loadGpsTrackPointCounts(),
       ])
+      resetGpsPointAppendFailure()
       gpsPointCountsRef.current = restoredCounts
       gpsPointsByTrack.current = new Map()
       gpsRecentPointsByTrack.current = new Map()
