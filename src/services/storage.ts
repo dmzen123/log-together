@@ -448,6 +448,11 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
  * history in memory. Duplicate IDs or (track, sequence) pairs abort the batch.
  */
 let gpsPointAppendQueue: Promise<void> = Promise.resolve()
+let gpsPointAppendFailure: unknown = null
+
+export function resetGpsPointAppendFailure(): void {
+  gpsPointAppendFailure = null
+}
 
 async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
   if (!points.length) return
@@ -504,7 +509,9 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
 export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
+  if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
   const write = gpsPointAppendQueue.then(async () => {
+    if (gpsPointAppendFailure) throw gpsPointAppendFailure
     let lastError: unknown
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -515,6 +522,7 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
         if (attempt < 2) await new Promise<void>(resolve => setTimeout(resolve, 250 * (attempt + 1)))
       }
     }
+    gpsPointAppendFailure = lastError
     throw lastError
   })
   gpsPointAppendQueue = write.catch(() => undefined)
