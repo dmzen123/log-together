@@ -1126,12 +1126,12 @@ export async function loadAppData(): Promise<AppData> {
 export function saveAppData(data: AppData): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
-    const previous = lastPersistedNativeSnapshot
+    const baselineSnapshot = lastPersistedNativeSnapshot
     const gpsOnlyUnchanged = (activeAdapter === 'indexeddb' || activeAdapter === 'sqlite') &&
-      !!previous &&
+      !!baselineSnapshot &&
       canAppendGpsOnly(data, sourceReferences) &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount &&
-      data.gpsTracks === previous.gpsTracks
+      data.gpsTracks === baselineSnapshot.gpsTracks
     if (gpsOnlyUnchanged) return
 
     if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
