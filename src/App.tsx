@@ -411,19 +411,30 @@ function App() {
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
       void appendGpsTrackPoints([nextPoint]).catch(() => {
-        if (current) lastGpsPointByTrack.current.set(trackId, current)
-        else lastGpsPointByTrack.current.delete(trackId)
-        const rolledBackCounts = new Map(gpsPointCountsRef.current)
-        rolledBackCounts.set(trackId, Math.max(0, (rolledBackCounts.get(trackId) ?? 1) - 1))
-        gpsPointCountsRef.current = rolledBackCounts
-        setGpsPointCounts(rolledBackCounts)
-        gpsPointsByTrack.current.delete(trackId)
-        gpsRecentPointsByTrack.current.delete(trackId)
-        gpsBoundsByTrack.current.delete(trackId)
-        setSelectedTrackId('')
         gpsRecordingTrackIdRef.current = null
-        setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(track => track.id === trackId ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() } : track) }))
-        setNotice('GPS 座標連續保存失敗，已自動暫停軌跡；最後一筆未確認寫入的座標不計入記錄')
+        void (async () => {
+          try {
+            await waitForGpsStorageIdle()
+            const [persistedCounts, persistedLastPoint] = await Promise.all([
+              loadGpsTrackPointCounts(),
+              loadGpsTrackLastPoint(trackId),
+            ])
+            gpsPointCountsRef.current = persistedCounts
+            setGpsPointCounts(persistedCounts)
+            if (persistedLastPoint) lastGpsPointByTrack.current.set(trackId, persistedLastPoint)
+            else lastGpsPointByTrack.current.delete(trackId)
+          } catch {
+            if (current) lastGpsPointByTrack.current.set(trackId, current)
+            else lastGpsPointByTrack.current.delete(trackId)
+          }
+          gpsPointsByTrack.current.delete(trackId)
+          gpsRecentPointsByTrack.current.delete(trackId)
+          gpsSampleStrideByTrack.current.delete(trackId)
+          gpsBoundsByTrack.current.delete(trackId)
+          setSelectedTrackId('')
+          setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(track => track.id === trackId ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() } : track) }))
+          setNotice('GPS 座標保存失敗，已自動暫停軌跡並重新核對已寫入資料；原始座標不會被覆蓋')
+        })()
       })
       const nextCount = (gpsPointCountsRef.current.get(trackId) ?? 0) + 1
       const nextCounts = new Map(gpsPointCountsRef.current).set(trackId, nextCount)
