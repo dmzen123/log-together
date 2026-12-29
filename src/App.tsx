@@ -320,7 +320,7 @@ function App() {
     if (!filteredHistoryRecords.length) { setNotice('目前篩選範圍沒有調查紀錄'); return }
     const escapeCell = (value: string | number) => {
       const text = String(value)
-      const safe = /^[=+@\\-\\t\\r]/.test(text) ? "'" + text : text
+      const safe = /^[=+@\-\t\r]/.test(text) ? "'" + text : text
       return `"${safe.replace(/"/g, '""')}"`
     }
     const rows = [
@@ -337,7 +337,7 @@ function App() {
         ]
       }),
     ]
-    const csv = '\\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\\r\\n')
+    const csv = '\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
