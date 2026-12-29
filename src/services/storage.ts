@@ -451,6 +451,7 @@ let gpsPointAppendQueue: Promise<void> = Promise.resolve()
 
 async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
   if (!points.length) return
+  await appDataSaveQueue
   const seen = new Set<string>()
   for (const point of points) {
     if (!point.id || !point.trackId || !Number.isSafeInteger(point.sequenceNo) || point.sequenceNo < 0 ||
@@ -1361,14 +1362,15 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
     const baselineSnapshot = lastPersistedNativeSnapshot
-    const gpsOnlyUnchanged = (activeAdapter === 'indexeddb' || activeAdapter === 'sqlite') &&
+    const allowGpsAppendFastPath = options.preserveGpsPoints === true
+    const gpsOnlyUnchanged = allowGpsAppendFastPath && (activeAdapter === 'indexeddb' || activeAdapter === 'sqlite') &&
       !!baselineSnapshot &&
       canAppendGpsOnly(data, sourceReferences) &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount &&
       data.gpsTracks === baselineSnapshot.gpsTracks
     if (gpsOnlyUnchanged) return
 
-    if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
+    if (allowGpsAppendFastPath && activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
       const committedPointCount = data.gpsTrackPoints.length
@@ -1385,7 +1387,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       return
     }
 
-    if (activeAdapter === 'sqlite' && canAppendGpsOnly(data, sourceReferences)) {
+    if (allowGpsAppendFastPath && activeAdapter === 'sqlite' && canAppendGpsOnly(data, sourceReferences)) {
       // GPS callbacks append to one shared array. Capture the commit boundary
       // before awaiting SQLite so points received during the transaction remain pending.
       const committedPointCount = data.gpsTrackPoints.length
