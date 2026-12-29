@@ -100,7 +100,8 @@ function App() {
   const projectsWithRecords = projectRecordTotals.filter(project => project.count > 0).length
   const pendingCount = 0
   const filteredAttendanceEvents = useMemo(() => data.attendanceEvents.filter(event => {
-    const localDate = new Date(event.recordedAt).toLocaleDateString('en-CA')
+    const eventDate = new Date(event.recordedAt)
+    const localDate = `${eventDate.getFullYear()}-${String(eventDate.getMonth() + 1).padStart(2, '0')}-${String(eventDate.getDate()).padStart(2, '0')}`
     return (!attendanceStartDate || localDate >= attendanceStartDate) && (!attendanceEndDate || localDate <= attendanceEndDate)
   }).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)), [data.attendanceEvents, attendanceStartDate, attendanceEndDate])
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
