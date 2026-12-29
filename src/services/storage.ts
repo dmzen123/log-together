@@ -413,6 +413,7 @@ async function readNativeRelationalData(): Promise<AppData> {
     'habitat_options',
     'behavior_options',
     'species_catalog',
+    'attendance_events',
   ]
   const tableRows = await nativeQuery(
     `SELECT COUNT(*) AS table_count FROM sqlite_master
@@ -432,7 +433,8 @@ async function readNativeRelationalData(): Promise<AppData> {
     (SELECT COUNT(*) FROM observation_history) AS history_count,
     (SELECT COUNT(*) FROM habitat_options) AS habitats_count,
     (SELECT COUNT(*) FROM behavior_options) AS behaviors_count,
-    (SELECT COUNT(*) FROM species_catalog) AS species_count`)
+    (SELECT COUNT(*) FROM species_catalog) AS species_count,
+    (SELECT COUNT(*) FROM attendance_events) AS attendance_count`)
   if (!countRows[0] || Object.values(countRows[0]).some(value => typeof value !== 'number')) {
     throw new Error('Unable to verify normalized local data; saved data was not replaced')
   }
