@@ -373,6 +373,12 @@ export async function loadGpsTrackPoints(
       headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
     }))
   }
+  if (typeof indexedDB === 'undefined') {
+    return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
+      .filter(point => point.trackId === trackId)
+      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .slice(safeOffset, safeOffset + safeLimit)
+  }
   const db = await openBrowserDatabase()
   try {
     return await new Promise((resolve, reject) => {
@@ -423,6 +429,12 @@ export async function loadGpsTrackPointsAfter(
       speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
       headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
     }))
+  }
+  if (typeof indexedDB === 'undefined') {
+    return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
+      .filter(point => point.trackId === trackId && point.sequenceNo > safeAfter)
+      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .slice(0, safeLimit)
   }
   const db = await openBrowserDatabase()
   try {
@@ -475,6 +487,12 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
       speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
       headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
     }
+  }
+  if (typeof indexedDB === 'undefined') {
+    const latest = (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
+      .filter(point => point.trackId === trackId)
+      .sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+    return latest ?? null
   }
   const db = await openBrowserDatabase()
   try {
@@ -545,6 +563,17 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     return
   }
 
+  if (typeof indexedDB === 'undefined') {
+    const saved = readLegacyLocalStorage() ?? createEmptyAppData()
+    const existing = new Set(saved.gpsTrackPoints.map(point => `${point.trackId}:${point.sequenceNo}`))
+    if (points.some(point => existing.has(`${point.trackId}:${point.sequenceNo}`))) {
+      throw new Error('GPS point sequence already exists in local storage')
+    }
+    saved.gpsTrackPoints.push(...points)
+    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
+    return
+  }
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
@@ -598,6 +627,13 @@ export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<voi
     }
     return
   }
+  if (typeof indexedDB === 'undefined') {
+    const saved = readLegacyLocalStorage() ?? createEmptyAppData()
+    saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
+    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
+    return
+  }
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
@@ -624,6 +660,13 @@ export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
     await initializeNativeDatabase()
     const rows = await nativeQuery('SELECT track_id, COUNT(*) AS point_count FROM gps_track_points GROUP BY track_id')
     return new Map(rows.map(row => [asString(row.track_id), asNumber(row.point_count)]))
+  }
+  if (typeof indexedDB === 'undefined') {
+    const counts = new Map<string, number>()
+    for (const point of readLegacyLocalStorage()?.gpsTrackPoints ?? []) {
+      counts.set(point.trackId, (counts.get(point.trackId) ?? 0) + 1)
+    }
+    return counts
   }
   const db = await openBrowserDatabase()
   try {
