@@ -679,14 +679,16 @@ async function readNativeRelationalData(): Promise<AppData> {
  * app_state remains a recovery snapshot until all future UI features use
  * table-level repositories and the migration path is proven on real devices.
  */
-async function writeNativeRelationalData(data: AppData): Promise<void> {
+async function writeNativeRelationalData(data: AppData, preserveGpsTables = false): Promise<void> {
   const normalized = normalizeAppData(data)
   const now = new Date().toISOString()
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
   try {
     await nativeRun('DELETE FROM attendance_events WHERE user_id = \'local-user\'')
-    await nativeRun('DELETE FROM gps_track_points')
-    await nativeRun('DELETE FROM gps_tracks')
+    if (!preserveGpsTables) {
+      await nativeRun('DELETE FROM gps_track_points')
+      await nativeRun('DELETE FROM gps_tracks')
+    }
     await nativeRun('DELETE FROM observation_history')
     await nativeRun('DELETE FROM observations')
     await nativeRun('DELETE FROM zones')
@@ -761,21 +763,23 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
 
     }
 
-    for (const track of normalized.gpsTracks) {
-      await nativeRun(
-        `INSERT INTO gps_tracks
+    if (!preserveGpsTables) {
+      for (const track of normalized.gpsTracks) {
+        await nativeRun(
+          `INSERT INTO gps_tracks
          (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
          VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
         [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
       )
     }
-    for (const point of normalized.gpsTrackPoints) {
-      await nativeRun(
-        `INSERT INTO gps_track_points
+      for (const point of normalized.gpsTrackPoints) {
+        await nativeRun(
+          `INSERT INTO gps_track_points
          (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
-        [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
-      )
+          [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
+        )
+      }
     }
 
     for (const event of normalized.attendanceEvents) {
@@ -1057,7 +1061,11 @@ export function saveAppData(data: AppData): Promise<void> {
     // restores, and browser storage. Keep this work off the frequent GPS path.
     const snapshot = structuredClone(normalizeAppData(data))
     if (activeAdapter === 'sqlite') {
-      await writeNativeRelationalData(snapshot)
+      const previous = lastPersistedNativeSnapshot
+      const preserveGpsTables = !!previous &&
+        data.gpsTracks === previous.gpsTracks &&
+        data.gpsTrackPoints === previous.gpsTrackPoints
+      await writeNativeRelationalData(snapshot, preserveGpsTables)
       lastPersistedNativeSnapshot = {
         ...snapshot,
         gpsTrackPoints: data.gpsTrackPoints,
