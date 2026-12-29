@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -391,7 +391,15 @@ function App() {
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
       void appendGpsTrackPoints([nextPoint]).catch(() => {
-        setNotice('GPS 座標寫入失敗，請先停止軌跡並保留本機資料；系統已自動重試')
+        if (current) lastGpsPointByTrack.current.set(trackId, current)
+        else lastGpsPointByTrack.current.delete(trackId)
+        const rolledBackCounts = new Map(gpsPointCountsRef.current)
+        rolledBackCounts.set(trackId, Math.max(0, (rolledBackCounts.get(trackId) ?? 1) - 1))
+        gpsPointCountsRef.current = rolledBackCounts
+        setGpsPointCounts(rolledBackCounts)
+        gpsRecordingTrackIdRef.current = null
+        setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(track => track.id === trackId ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() } : track) }))
+        setNotice('GPS 座標連續保存失敗，已自動暫停軌跡；最後一筆未確認寫入的座標不計入記錄')
       })
       const nextCount = (gpsPointCountsRef.current.get(trackId) ?? 0) + 1
       const nextCounts = new Map(gpsPointCountsRef.current).set(trackId, nextCount)
@@ -592,43 +600,57 @@ function App() {
     const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
     if (name === null) return
     setNotice('正在分批讀取兩條原始軌跡，請稍候。')
+    let mergedId = ''
+    let mergedTrack: GpsTrack | undefined
     try {
       const points = await loadAllGpsTrackPoints(tracks)
       points.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
         a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
       if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
       const now = new Date().toISOString()
-      const mergedId = createId()
-      const mergedTrack: GpsTrack = {
+      mergedId = createId()
+      mergedTrack = {
         id: mergedId,
         name: name.trim() || defaultName,
         startedAt: tracks.map(track => track.startedAt).sort()[0],
         endedAt: [...tracks.map(track => track.endedAt ?? track.startedAt)].sort().slice(-1)[0] ?? now,
-        status: 'completed',
+        status: 'deleted',
+        deletedAt: now,
         createdAt: now,
         updatedAt: now,
       }
+      // Keep the destination hidden until every point batch has committed.
       await saveAppData({ ...data, gpsTracks: [mergedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
-      let mergedBounds: GpsProjectedBounds | undefined
-      const mergedPoints: GpsTrackPoint[] = []
       for (let offset = 0; offset < points.length; offset += 1000) {
         const batch = points.slice(offset, offset + 1000).map((point, index) => ({
           ...point, id: createId(), trackId: mergedId, sequenceNo: offset + index,
         }))
         await appendGpsTrackPoints(batch)
-        for (const point of batch) mergedBounds = extendGpsBounds(mergedBounds, point)
-        mergedPoints.push(...batch)
       }
+      const completedTrack: GpsTrack = { ...mergedTrack, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
+      await saveAppData({ ...data, gpsTracks: [completedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
       const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, points.length)
       gpsPointCountsRef.current = nextCounts
       setGpsPointCounts(nextCounts)
-      setData(prev => ({ ...prev, gpsTracks: [mergedTrack, ...prev.gpsTracks] }))
+      setData(prev => ({ ...prev, gpsTracks: [completedTrack, ...prev.gpsTracks] }))
       setGpsPointRevision(revision => revision + 1)
       setSelectedTrackId(mergedId)
       setMergeTrackIds([])
       setNotice('已建立合併後的新軌跡；原始軌跡完整保留')
     } catch {
-      setNotice('合併過程發生錯誤；原始軌跡未刪除，請檢查新軌跡是否完整後再重試')
+      if (mergedId) {
+        try {
+          await deleteGpsTrackPointsForTrack(mergedId)
+          if (mergedTrack) {
+            const failedTrack: GpsTrack = { ...mergedTrack, status: 'deleted', deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+            await saveAppData({ ...data, gpsTracks: [failedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
+          }
+        } catch {
+          setNotice('合併未完成，且自動清理新軌跡失敗；原始兩條軌跡仍保留，請先匯出完整備份')
+          return
+        }
+      }
+      setNotice('合併未完成；已清理新軌跡的部分座標，原始軌跡完整保留')
     }
   }
 
@@ -759,6 +781,8 @@ function App() {
       ])
       gpsPointCountsRef.current = restoredCounts
       gpsPointsByTrack.current = new Map()
+      gpsRecentPointsByTrack.current = new Map()
+      gpsSampleStrideByTrack.current = new Map()
       gpsBoundsByTrack.current = new Map()
       lastGpsPointByTrack.current = new Map()
       setGpsPointCounts(restoredCounts)
