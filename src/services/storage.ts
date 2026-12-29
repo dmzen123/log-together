@@ -173,6 +173,8 @@ const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
 let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
 let nativeDatabaseReady: Promise<void> | null = null
+// Serialize whole-workspace writes so frequent GPS callbacks cannot overlap SQLite transactions.
+let appDataSaveQueue: Promise<void> = Promise.resolve()
 
 const defaultData: AppData = {
   version: 3,
@@ -921,21 +923,27 @@ export async function loadAppData(): Promise<AppData> {
   }
 }
 
-export async function saveAppData(data: AppData): Promise<void> {
-  const normalized = normalizeAppData(data)
-  if (activeAdapter === 'sqlite') {
-    await writeNativeRelationalData(normalized)
-    return
-  }
-  if (activeAdapter === 'localstorage') {
-    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(normalized))
-    return
-  }
-  if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
-  // If IndexedDB fails after initialization, surface the error rather than
-  // silently writing to a second store that may be stale on the next launch.
-  await writeToIndexedDB(normalized)
+export function saveAppData(data: AppData): Promise<void> {
+  const snapshot = structuredClone(normalizeAppData(data))
+  const write = appDataSaveQueue.then(async () => {
+    if (activeAdapter === 'sqlite') {
+      await writeNativeRelationalData(snapshot)
+      return
+    }
+    if (activeAdapter === 'localstorage') {
+      if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
+      return
+    }
+    if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
+    // If IndexedDB fails after initialization, surface the error rather than
+    // silently writing to a second store that may be stale on the next launch.
+    await writeToIndexedDB(snapshot)
+  })
+  // Keep later saves running even if one earlier write failed; return the
+  // individual failure to its caller so the UI can still report it.
+  appDataSaveQueue = write.catch(() => undefined)
+  return write
 }
 
 export function createId(): string {
