@@ -148,6 +148,7 @@ function App() {
       gpsPointsByTrack.current = pointsByTrack
       gpsBoundsByTrack.current = boundsByTrack
       setData(loaded)
+      setGpsPointRevision(revision => revision + 1)
       setDataReady(true)
     }).catch(() => {
       if (!active) return
@@ -314,7 +315,7 @@ function App() {
       start: first,
       end: last,
     }
-  }, [page, selectedTrackPoints])
+  }, [page, selectedTrackPoints, gpsPointRevision])
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
