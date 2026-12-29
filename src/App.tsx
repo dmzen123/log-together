@@ -321,6 +321,7 @@ function App() {
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
+    gpsStartPendingRef.current = false
     gpsRecordingTrackIdRef.current = trackId
     let latestPoint: GpsTrackPoint | undefined
     for (const savedPoint of gpsPointsByTrack.current.get(trackId) ?? []) {
@@ -457,7 +458,6 @@ function App() {
     const now = new Date().toISOString()
     const track: GpsTrack = { id: createId(), name: '未命名軌跡', startedAt: now, endedAt: null, status: 'recording', createdAt: now, updatedAt: now }
     gpsRecordingTrackIdRef.current = track.id
-    gpsStartPendingRef.current = false
     setData(prev => ({ ...prev, gpsTracks: [track, ...prev.gpsTracks] }))
     setSelectedTrackId(track.id)
     setNotice(backgroundNotificationGranted
