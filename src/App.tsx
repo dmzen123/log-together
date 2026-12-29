@@ -87,11 +87,11 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
 
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
-  const gpsTrackPointsRef = useRef<GpsTrackPoint[]>([])
   const gpsRecordingTrackIdRef = useRef<string | null>(null)
   const gpsStartPendingRef = useRef(false)
   const [gpsPointRevision, setGpsPointRevision] = useState(0)
   const [gpsPointCounts, setGpsPointCounts] = useState<Map<string, number>>(new Map())
+  const gpsPointCountsRef = useRef<Map<string, number>>(new Map())
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
   const gpsRecentPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
@@ -140,7 +140,7 @@ function App() {
       loadGpsTrackPointCounts(),
     ]).then(([loaded, counts]) => {
       if (!active) return
-      gpsTrackPointsRef.current = []
+      gpsPointCountsRef.current = counts
       gpsPointsByTrack.current = new Map()
       gpsRecentPointsByTrack.current = new Map()
       gpsSampleStrideByTrack.current = new Map()
@@ -393,10 +393,19 @@ function App() {
       void appendGpsTrackPoints([nextPoint]).catch(() => {
         setNotice('GPS 座標寫入失敗，請先停止軌跡並保留本機資料；系統已自動重試')
       })
-      setGpsPointCounts(prev => new Map(prev).set(trackId, (prev.get(trackId) ?? 0) + 1))
+      const nextCount = (gpsPointCountsRef.current.get(trackId) ?? 0) + 1
+      const nextCounts = new Map(gpsPointCountsRef.current).set(trackId, nextCount)
+      gpsPointCountsRef.current = nextCounts
+      setGpsPointCounts(nextCounts)
       const trackPoints = gpsPointsByTrack.current.get(trackId)
       if (trackPoints) {
-        const stride = gpsSampleStrideByTrack.current.get(trackId) ?? 1
+        const stride = Math.max(1, Math.ceil(nextCount / 2500))
+        const previousStride = gpsSampleStrideByTrack.current.get(trackId) ?? 1
+        if (stride > previousStride) {
+          const retained = trackPoints.filter((savedPoint, index) => index === 0 || savedPoint.sequenceNo % stride === 0)
+          trackPoints.splice(0, trackPoints.length, ...retained)
+        }
+        gpsSampleStrideByTrack.current.set(trackId, stride)
         const lastSample = trackPoints[trackPoints.length - 1]
         if (nextPoint.sequenceNo % stride === 0) trackPoints.push(nextPoint)
         else if (lastSample && lastSample.sequenceNo % stride !== 0) trackPoints[trackPoints.length - 1] = nextPoint
@@ -610,7 +619,9 @@ function App() {
         for (const point of batch) mergedBounds = extendGpsBounds(mergedBounds, point)
         mergedPoints.push(...batch)
       }
-      setGpsPointCounts(prev => new Map(prev).set(mergedId, mergedPoints.length))
+      const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, points.length)
+      gpsPointCountsRef.current = nextCounts
+      setGpsPointCounts(nextCounts)
       setData(prev => ({ ...prev, gpsTracks: [mergedTrack, ...prev.gpsTracks] }))
       setGpsPointRevision(revision => revision + 1)
       setSelectedTrackId(mergedId)
@@ -746,7 +757,7 @@ function App() {
         loadAppData({ includeGpsTrackPoints: false }),
         loadGpsTrackPointCounts(),
       ])
-      gpsTrackPointsRef.current = []
+      gpsPointCountsRef.current = restoredCounts
       gpsPointsByTrack.current = new Map()
       gpsBoundsByTrack.current = new Map()
       lastGpsPointByTrack.current = new Map()
