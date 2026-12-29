@@ -177,6 +177,35 @@ let nativeDatabaseReady: Promise<void> | null = null
 let appDataSaveQueue: Promise<void> = Promise.resolve()
 // Keep the last committed native snapshot so GPS callbacks can append only new points.
 let lastPersistedNativeSnapshot: AppData | null = null
+type NonGpsReferences = Pick<AppData,
+  'projects' | 'records' | 'photos' | 'recordHistory' |
+  'attendanceEvents' | 'speciesCatalog' | 'habitats' | 'behaviors'
+>
+let lastPersistedNonGpsReferences: NonGpsReferences | null = null
+
+function getNonGpsReferences(data: AppData): NonGpsReferences {
+  return {
+    projects: data.projects,
+    records: data.records,
+    photos: data.photos,
+    recordHistory: data.recordHistory,
+    attendanceEvents: data.attendanceEvents,
+    speciesCatalog: data.speciesCatalog,
+    habitats: data.habitats,
+    behaviors: data.behaviors,
+  }
+}
+
+function sameNonGpsReferences(current: NonGpsReferences, previous: NonGpsReferences): boolean {
+  return current.projects === previous.projects &&
+    current.records === previous.records &&
+    current.photos === previous.photos &&
+    current.recordHistory === previous.recordHistory &&
+    current.attendanceEvents === previous.attendanceEvents &&
+    current.speciesCatalog === previous.speciesCatalog &&
+    current.habitats === previous.habitats &&
+    current.behaviors === previous.behaviors
+}
 
 const defaultData: AppData = {
   version: 3,
@@ -874,17 +903,13 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
  * This path is deliberately append-only; edits, removals, restores, or changes
  * outside GPS continue through the full transactional writer below.
  */
-async function canAppendGpsOnly(snapshot: AppData): Promise<boolean> {
+function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences): boolean {
   const previous = lastPersistedNativeSnapshot
-  if (!previous) return false
+  const previousReferences = lastPersistedNonGpsReferences
+  if (!previous || !previousReferences || !sameNonGpsReferences(sourceReferences, previousReferences)) return false
 
-  const withoutGps = (value: AppData) => ({
-    ...value,
-    gpsTracks: [],
-    gpsTrackPoints: [],
-  })
-  if (JSON.stringify(withoutGps(snapshot)) !== JSON.stringify(withoutGps(previous))) return false
-
+  // GPS points are append-only in the current UI. Keep a structural prefix
+  // check as a safety net for imports/restores that replace or edit old points.
   if (snapshot.gpsTrackPoints.length < previous.gpsTrackPoints.length) return false
   const existingPoints = snapshot.gpsTrackPoints.slice(0, previous.gpsTrackPoints.length)
   if (JSON.stringify(existingPoints) !== JSON.stringify(previous.gpsTrackPoints)) return false
@@ -892,7 +917,6 @@ async function canAppendGpsOnly(snapshot: AppData): Promise<boolean> {
   const currentTrackIds = new Set(snapshot.gpsTracks.map(track => track.id))
   if (previous.gpsTracks.some(track => !currentTrackIds.has(track.id))) return false
   return true
-}
 
 async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
   const previous = lastPersistedNativeSnapshot
@@ -967,6 +991,7 @@ export async function loadAppData(): Promise<AppData> {
       }
       const saved = await readNativeRelationalData()
       lastPersistedNativeSnapshot = structuredClone(saved)
+      lastPersistedNonGpsReferences = getNonGpsReferences(saved)
       activeAdapter = 'sqlite'
       return saved
     }
@@ -977,6 +1002,7 @@ export async function loadAppData(): Promise<AppData> {
     const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
     await writeNativeRelationalData(initial)
     lastPersistedNativeSnapshot = structuredClone(initial)
+    lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'sqlite'
     return initial
   }
@@ -1002,15 +1028,17 @@ export async function loadAppData(): Promise<AppData> {
 }
 
 export function saveAppData(data: AppData): Promise<void> {
+  const sourceReferences = getNonGpsReferences(data)
   const snapshot = structuredClone(normalizeAppData(data))
   const write = appDataSaveQueue.then(async () => {
     if (activeAdapter === 'sqlite') {
-      if (await canAppendGpsOnly(snapshot)) {
+      if (canAppendGpsOnly(snapshot, sourceReferences)) {
         await appendNativeGpsChanges(snapshot)
       } else {
         await writeNativeRelationalData(snapshot)
       }
       lastPersistedNativeSnapshot = structuredClone(snapshot)
+      lastPersistedNonGpsReferences = sourceReferences
       return
     }
     if (activeAdapter === 'localstorage') {
