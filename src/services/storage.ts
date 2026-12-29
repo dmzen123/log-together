@@ -398,6 +398,60 @@ export async function loadGpsTrackPoints(
   }
 }
 
+/**
+ * Keyset-paginated read for long tracks. Unlike OFFSET, each page resumes
+ * from the last sequence number and does not rescan all earlier points.
+ */
+export async function loadGpsTrackPointsAfter(
+  trackId: string,
+  afterSequenceNo = -1,
+  limit = 2000,
+): Promise<GpsTrackPoint[]> {
+  const safeAfter = Math.max(-1, Math.floor(afterSequenceNo))
+  const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)))
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery(
+      'SELECT * FROM gps_track_points WHERE track_id = ? AND sequence_no > ? ORDER BY sequence_no ASC LIMIT ?',
+      [trackId, safeAfter, safeLimit],
+    )
+    return rows.map(row => ({
+      id: asString(row.id), trackId: asString(row.track_id), sequenceNo: asNumber(row.sequence_no),
+      recordedAt: asString(row.recorded_at), latitude: asNumber(row.latitude), longitude: asNumber(row.longitude),
+      altitudeM: typeof row.altitude_m === 'number' ? row.altitude_m : null,
+      accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
+      speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
+      headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
+    }))
+  }
+  const db = await openBrowserDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readonly')
+      const index = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX)
+      const range = IDBKeyRange.bound(
+        [trackId, safeAfter],
+        [trackId, Number.MAX_SAFE_INTEGER],
+        true,
+        false,
+      )
+      const results: GpsTrackPoint[] = []
+      const request = index.openCursor(range, 'next')
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor || results.length >= safeLimit) return
+        results.push(cursor.value as GpsTrackPoint)
+        cursor.continue()
+      }
+      transaction.oncomplete = () => resolve(results)
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to load GPS track page'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('GPS track page read aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
 /** Read only the newest persisted point for a track; used when resuming a recording. */
 export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPoint | null> {
   if (!trackId) return null
@@ -602,12 +656,12 @@ export async function loadAllGpsTrackPoints(tracks: GpsTrack[]): Promise<GpsTrac
   const result: GpsTrackPoint[] = []
   const pageSize = 5000
   for (const track of tracks) {
-    let offset = 0
+    let afterSequenceNo = -1
     while (true) {
-      const page = await loadGpsTrackPoints(track.id, offset, pageSize)
+      const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize)
       result.push(...page)
       if (page.length < pageSize) break
-      offset += page.length
+      afterSequenceNo = page[page.length - 1].sequenceNo
     }
   }
   return result
