@@ -175,6 +175,8 @@ let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
 let nativeDatabaseReady: Promise<void> | null = null
 // Serialize whole-workspace writes so frequent GPS callbacks cannot overlap SQLite transactions.
 let appDataSaveQueue: Promise<void> = Promise.resolve()
+// Keep the last committed native snapshot so GPS callbacks can append only new points.
+let lastPersistedNativeSnapshot: AppData | null = null
 
 const defaultData: AppData = {
   version: 3,
@@ -866,6 +868,80 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
   }
 }
 
+/**
+ * Fast path for GPS-only updates. The UI still owns one AppData snapshot, but
+ * a newly received GPS point must not cause every unrelated table to be rebuilt.
+ * This path is deliberately append-only; edits, removals, restores, or changes
+ * outside GPS continue through the full transactional writer below.
+ */
+async function canAppendGpsOnly(snapshot: AppData): Promise<boolean> {
+  const previous = lastPersistedNativeSnapshot
+  if (!previous) return false
+
+  const withoutGps = (value: AppData) => ({
+    ...value,
+    gpsTracks: [],
+    gpsTrackPoints: [],
+  })
+  if (JSON.stringify(withoutGps(snapshot)) !== JSON.stringify(withoutGps(previous))) return false
+
+  if (snapshot.gpsTrackPoints.length < previous.gpsTrackPoints.length) return false
+  const existingPoints = snapshot.gpsTrackPoints.slice(0, previous.gpsTrackPoints.length)
+  if (JSON.stringify(existingPoints) !== JSON.stringify(previous.gpsTrackPoints)) return false
+
+  const currentTrackIds = new Set(snapshot.gpsTracks.map(track => track.id))
+  if (previous.gpsTracks.some(track => !currentTrackIds.has(track.id))) return false
+  return true
+}
+
+async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
+  const previous = lastPersistedNativeSnapshot
+  if (!previous) throw new Error('GPS append baseline is unavailable')
+
+  const previousTracks = new Map(previous.gpsTracks.map(track => [track.id, track]))
+  const newPoints = snapshot.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
+  const changedTracks = snapshot.gpsTracks.filter(track =>
+    JSON.stringify(track) !== JSON.stringify(previousTracks.get(track.id)),
+  )
+  const now = new Date().toISOString()
+
+  await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+  try {
+    for (const track of changedTracks) {
+      await nativeRun(
+        `INSERT INTO gps_tracks
+         (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
+         VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           started_at = excluded.started_at,
+           ended_at = excluded.ended_at,
+           status = excluded.status,
+           updated_at = excluded.updated_at,
+           deleted_at = excluded.deleted_at`,
+        [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
+      )
+    }
+
+    for (const point of newPoints) {
+      await nativeRun(
+        `INSERT INTO gps_track_points
+         (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
+        [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
+      )
+    }
+    await nativeExecute('COMMIT')
+  } catch (error) {
+    try {
+      await nativeExecute('ROLLBACK')
+    } catch {
+      // Preserve the original database error.
+    }
+    throw error
+  }
+}
+
 export async function loadAppData(): Promise<AppData> {
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
@@ -927,7 +1003,12 @@ export function saveAppData(data: AppData): Promise<void> {
   const snapshot = structuredClone(normalizeAppData(data))
   const write = appDataSaveQueue.then(async () => {
     if (activeAdapter === 'sqlite') {
-      await writeNativeRelationalData(snapshot)
+      if (await canAppendGpsOnly(snapshot)) {
+        await appendNativeGpsChanges(snapshot)
+      } else {
+        await writeNativeRelationalData(snapshot)
+      }
+      lastPersistedNativeSnapshot = structuredClone(snapshot)
       return
     }
     if (activeAdapter === 'localstorage') {
