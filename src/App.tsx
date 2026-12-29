@@ -34,6 +34,8 @@ function App() {
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
+  const [attendanceStartDate, setAttendanceStartDate] = useState('')
+  const [attendanceEndDate, setAttendanceEndDate] = useState('')
   const [selectedTrackId, setSelectedTrackId] = useState('')
   const [mergeTrackIds, setMergeTrackIds] = useState<string[]>([])
   const [adminStatsOpen, setAdminStatsOpen] = useState(false)
@@ -97,6 +99,10 @@ function App() {
   })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-TW'))
   const projectsWithRecords = projectRecordTotals.filter(project => project.count > 0).length
   const pendingCount = 0
+  const filteredAttendanceEvents = useMemo(() => data.attendanceEvents.filter(event => {
+    const localDate = new Date(event.recordedAt).toLocaleDateString('en-CA')
+    return (!attendanceStartDate || localDate >= attendanceStartDate) && (!attendanceEndDate || localDate <= attendanceEndDate)
+  }).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)), [data.attendanceEvents, attendanceStartDate, attendanceEndDate])
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
   const activeTrack = data.gpsTracks.find(track => track.status === 'recording')
@@ -292,6 +298,29 @@ function App() {
     setNotice(`${format.toUpperCase()} 軌跡檔已產生`)
   }
 
+  function exportAttendanceCsv() {
+    if (!filteredAttendanceEvents.length) { setNotice('目前篩選範圍沒有打卡紀錄'); return }
+    const escapeCell = (value: string | number) => {
+      const text = String(value)
+      const safe = /^[=+@\-\t\r]/.test(text) ? `'${text}` : text
+      return `"${safe.replace(/"/g, '""')}"`
+    }
+    const rows = [
+      ['日期', '時間', '打卡類型', '緯度', '經度', 'GPS 精度（公尺）', '同步狀態'],
+      ...filteredAttendanceEvents.map(event => {
+        const date = new Date(event.recordedAt)
+        return [date.toLocaleDateString('zh-TW'), date.toLocaleTimeString('zh-TW', { hour12: false }), event.eventType === 'clock_in' ? '上班' : '下班', event.latitude ?? '', event.longitude ?? '', event.accuracyM ?? '', event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗']
+      }),
+    ]
+    const csv = '\\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\\r\\n')
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `LOG_TOGETHER_打卡紀錄_${todayISO()}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    setNotice(`已匯出 ${filteredAttendanceEvents.length} 筆打卡紀錄（Excel 可開啟 CSV）`)
+  }
   async function recordAttendance() {
     if (checkinSubmitting) return
     setCheckinSubmitting(true)
@@ -535,7 +564,7 @@ function App() {
           {speciesPickerOpen && <div className="form-panel species-picker"><div className="species-picker-heading"><h3>依分類查找物種</h3><button className="secondary-button" onClick={() => setSpeciesPickerOpen(false)}>關閉</button></div>{activeCatalog.length ? <><div className="species-filter-grid"><label>分類／綱<select value={speciesFilters.className} onChange={e => setSpeciesFilters({ className: e.target.value, orderName: '', family: '' })}><option value="">全部分類</option>{catalogClasses.map(value => <option key={value}>{value}</option>)}</select></label><label>目<select value={speciesFilters.orderName} onChange={e => setSpeciesFilters(prev => ({ ...prev, orderName: e.target.value, family: '' }))}><option value="">全部目</option>{catalogOrders.map(value => <option key={value}>{value}</option>)}</select></label><label>科<select value={speciesFilters.family} onChange={e => setSpeciesFilters(prev => ({ ...prev, family: e.target.value }))}><option value="">全部科</option>{catalogFamilies.map(value => <option key={value}>{value}</option>)}</select></label></div><div className="species-picker-list">{catalogMatches.map(item => <button key={item.id} className="species-choice" onClick={() => chooseCatalogSpecies(item)}><span><strong>{item.commonName}</strong><small>{[item.className, item.orderName, item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><b>選取</b></button>)}</div></> : <p className="helper-text">目前名錄尚無物種資料。管理員可先在「管理功能 → 物種名錄」新增名錄，或直接輸入未知物種名稱保存。</p>}</div>}
           {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>新增第一筆物種觀察紀錄。</p><button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button></div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
-        {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>每次上下班分開記錄，可在同一天多次進出。</p></div><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button></div><div className="record-list attendance-list">{data.attendanceEvents.length ? [...data.attendanceEvents].sort((a,b) => b.recordedAt.localeCompare(a.recordedAt)).map(event => <div className="record-row" key={event.id}><div className="species-dot">◷</div><div className="record-info"><strong>{event.eventType === 'clock_in' ? '上班' : '下班'}</strong><small>{new Date(event.recordedAt).toLocaleString('zh-TW', { hour12: false })}{event.latitude !== null && event.longitude !== null ? `　·　${event.latitude.toFixed(6)}, ${event.longitude.toFixed(6)}（±${Math.round(event.accuracyM ?? 0)}m）` : '　·　未取得 GPS'}</small></div><span className="attendance-sync-status">{event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗'}</span></div>) : <div className="empty-panel"><h3>尚無打卡紀錄</h3><p>按上方按鈕開始記錄上下班時間。</p></div>}</div></>}
+        {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>每次上下班分開記錄，可在同一天多次進出。</p></div><div className="row-actions"><button className="secondary-button" onClick={exportAttendanceCsv} disabled={!filteredAttendanceEvents.length}>匯出 Excel 用 CSV</button><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button></div></div><section className="attendance-filter-panel"><label>開始日期<input type="date" value={attendanceStartDate} onChange={event => setAttendanceStartDate(event.target.value)}/></label><label>結束日期<input type="date" value={attendanceEndDate} onChange={event => setAttendanceEndDate(event.target.value)}/></label><button className="text-button" onClick={() => { setAttendanceStartDate(''); setAttendanceEndDate('') }}>清除日期</button><span>顯示 {filteredAttendanceEvents.length} / {data.attendanceEvents.length} 筆</span></section><div className="record-list attendance-list">{filteredAttendanceEvents.length ? filteredAttendanceEvents.map(event => <div className="record-row" key={event.id}><div className="species-dot">◷</div><div className="record-info"><strong>{event.eventType === 'clock_in' ? '上班' : '下班'}</strong><small>{new Date(event.recordedAt).toLocaleString('zh-TW', { hour12: false })}{event.latitude !== null && event.longitude !== null ? `　·　${event.latitude.toFixed(6)}, ${event.longitude.toFixed(6)}（±${Math.round(event.accuracyM ?? 0)}m）` : '　·　未取得 GPS'}</small></div><span className="attendance-sync-status">{event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗'}</span></div>) : <div className="empty-panel"><h3>{data.attendanceEvents.length ? '這個日期範圍沒有打卡紀錄' : '尚無打卡紀錄'}</h3><p>{data.attendanceEvents.length ? '請調整日期或清除篩選條件。' : '按上方按鈕開始記錄上下班時間。'}</p></div>}</div></>}
         {page === 'tracks' && <>
           <div className="page-heading"><div><div className="eyebrow">GPS TRACKS</div><h1>GPS 軌跡</h1><p>獨立記錄移動路線，可暫停、繼續及匯出 GPX／KML。</p></div><button className="primary-button" onClick={startGpsTrack} disabled={!!activeTrack || !!resumableTrack}>＋ 開始記錄</button></div>
           {(activeTrack || resumableTrack) && <section className="track-control-panel"><div><span className={`track-state ${activeTrack ? 'recording' : 'paused'}`}>{activeTrack ? '● 記錄中' : 'Ⅱ 已暫停'}</span><h2>{(activeTrack || resumableTrack)?.name}</h2><p>開始時間：{new Date((activeTrack || resumableTrack)!.startedAt).toLocaleString('zh-TW', { hour12: false })}</p><small>目前已記錄 {(data.gpsTrackPoints.filter(point => point.trackId === (activeTrack || resumableTrack)!.id).length)} 個 GPS 點</small></div><div className="track-actions">{activeTrack ? <button className="secondary-button" onClick={() => pauseGpsTrack(activeTrack)}>暫停</button> : <button className="secondary-button" onClick={() => resumeGpsTrack(resumableTrack!)}>繼續</button>}<button className="primary-button" onClick={() => stopGpsTrack((activeTrack || resumableTrack)!)}>停止並保存</button></div></section>}
