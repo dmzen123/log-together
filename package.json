@@ -15,7 +15,9 @@
     "@capacitor/core": "^9.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@capacitor-community/sqlite": "^9.0.0"
+    "@capacitor-community/sqlite": "^9.0.0",
+    "@capacitor-community/background-geolocation": "^2.0.1",
+    "@capacitor/local-notifications": "^9.0.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
