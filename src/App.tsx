@@ -416,6 +416,9 @@ function App() {
       if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
+      if (!Capacitor.isNativePlatform() && typeof indexedDB === 'undefined') {
+        setData(prev => ({ ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, nextPoint] }))
+      }
       void appendGpsTrackPoints([nextPoint]).catch(() => {
         gpsRecordingTrackIdRef.current = null
         void (async () => {
@@ -647,6 +650,8 @@ function App() {
     await waitForGpsStorageIdle()
     let mergedId = ''
     let mergedTrack: GpsTrack | undefined
+    const isLegacyStorage = !Capacitor.isNativePlatform() && typeof indexedDB === 'undefined'
+    const mergedFallbackPoints: GpsTrackPoint[] = []
     try {
       const totalPoints = tracks.reduce((sum, track) => sum + (gpsPointCounts.get(track.id) ?? 0), 0)
       if (!totalPoints) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
@@ -700,16 +705,29 @@ function App() {
         written += 1
         if (outputBatch.length >= 1000) {
           await appendGpsTrackPoints(outputBatch)
+          if (isLegacyStorage) mergedFallbackPoints.push(...outputBatch)
           outputBatch = []
         }
       }
-      if (outputBatch.length) await appendGpsTrackPoints(outputBatch)
+      if (outputBatch.length) {
+        await appendGpsTrackPoints(outputBatch)
+        if (isLegacyStorage) mergedFallbackPoints.push(...outputBatch)
+      }
       const completedTrack: GpsTrack = { ...mergedTrack, name: name.trim() || defaultName, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
-      await saveAppData({ ...data, gpsTracks: [completedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
+      const completedData = {
+        ...data,
+        gpsTracks: [completedTrack, ...data.gpsTracks],
+        ...(isLegacyStorage ? { gpsTrackPoints: [...data.gpsTrackPoints, ...mergedFallbackPoints] } : {}),
+      }
+      await saveAppData(completedData, { preserveGpsPoints: true })
       const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, written)
       gpsPointCountsRef.current = nextCounts
       setGpsPointCounts(nextCounts)
-      setData(prev => ({ ...prev, gpsTracks: [completedTrack, ...prev.gpsTracks] }))
+      setData(prev => ({
+        ...prev,
+        gpsTracks: [completedTrack, ...prev.gpsTracks],
+        ...(isLegacyStorage ? { gpsTrackPoints: [...prev.gpsTrackPoints, ...mergedFallbackPoints] } : {}),
+      }))
       setGpsPointRevision(revision => revision + 1)
       setSelectedTrackId(mergedId)
       setMergeTrackIds([])
