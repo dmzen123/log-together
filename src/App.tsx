@@ -88,6 +88,8 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const gpsTrackPointsRef = useRef<GpsTrackPoint[]>([])
+  const gpsRecordingTrackIdRef = useRef<string | null>(null)
+  const gpsStartPendingRef = useRef(false)
   const [gpsPointRevision, setGpsPointRevision] = useState(0)
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
@@ -319,6 +321,7 @@ function App() {
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
+    gpsRecordingTrackIdRef.current = trackId
     let latestPoint: GpsTrackPoint | undefined
     for (const savedPoint of gpsPointsByTrack.current.get(trackId) ?? []) {
       if (!latestPoint || savedPoint.sequenceNo > latestPoint.sequenceNo) latestPoint = savedPoint
@@ -338,7 +341,7 @@ function App() {
       speed: number | null
       bearing: number | null
     }) => {
-      if (cancelled) return
+      if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
       if (!Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) || !Number.isFinite(location.time)) return
       const point = {
         id: createId(), trackId, sequenceNo: 0, recordedAt: new Date(location.time).toISOString(),
@@ -371,6 +374,7 @@ function App() {
               stale: false,
               distanceFilter: 5,
             }, (location, error) => {
+              if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
               if (error) {
                 setNotice(error.code === 'NOT_AUTHORIZED' ? 'GPS 權限未授予，請至系統設定允許定位' : '背景 GPS 暫時無法取得定位，請確認定位服務')
                 return
@@ -415,6 +419,7 @@ function App() {
     void startWatcher()
     return () => {
       cancelled = true
+      if (gpsRecordingTrackIdRef.current === trackId) gpsRecordingTrackIdRef.current = null
       if (webWatchId !== null) navigator.geolocation?.clearWatch(webWatchId)
       if (nativeWatcherId) void BackgroundGeolocation.removeWatcher({ id: nativeWatcherId }).catch(() => undefined)
     }
@@ -435,7 +440,8 @@ function App() {
 
   async function startGpsTrack() {
     if (!navigator.geolocation && !Capacitor.isNativePlatform()) { setNotice('此裝置不支援 GPS 定位，無法開始軌跡'); return }
-    if (activeTrack || resumableTrack) { setNotice('目前已有一條尚未完成的軌跡，請先繼續或結束它'); return }
+    if (gpsStartPendingRef.current || activeTrack || resumableTrack) { setNotice('目前已有一條尚未完成的軌跡，請先繼續或結束它'); return }
+    gpsStartPendingRef.current = true
     let backgroundNotificationGranted = false
     if (Capacitor.getPlatform() === 'android') {
       try {
@@ -448,6 +454,8 @@ function App() {
     }
     const now = new Date().toISOString()
     const track: GpsTrack = { id: createId(), name: '未命名軌跡', startedAt: now, endedAt: null, status: 'recording', createdAt: now, updatedAt: now }
+    gpsRecordingTrackIdRef.current = track.id
+    gpsStartPendingRef.current = false
     setData(prev => ({ ...prev, gpsTracks: [track, ...prev.gpsTracks] }))
     setSelectedTrackId(track.id)
     setNotice(backgroundNotificationGranted
@@ -455,12 +463,14 @@ function App() {
       : '已開始 GPS 軌跡記錄；目前僅保證 App 前景定位，若要鎖屏記錄請允許通知權限')
   }
   function pauseGpsTrack(track: GpsTrack) {
+    if (gpsRecordingTrackIdRef.current === track.id) gpsRecordingTrackIdRef.current = null
     const now = new Date().toISOString()
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'paused' as const, updatedAt: now } : item) }))
     setNotice('軌跡已暫停，已記錄的座標會保留')
   }
   function resumeGpsTrack(track: GpsTrack) {
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
+    gpsRecordingTrackIdRef.current = track.id
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
     setSelectedTrackId(track.id)
     setNotice('軌跡已繼續記錄')
@@ -468,6 +478,7 @@ function App() {
   function stopGpsTrack(track: GpsTrack) {
     const name = window.prompt('請輸入這條 GPS 軌跡的名稱', track.name === '未命名軌跡' ? `軌跡 ${new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}` : track.name)
     if (name === null) return
+    if (gpsRecordingTrackIdRef.current === track.id) gpsRecordingTrackIdRef.current = null
     const now = new Date().toISOString()
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, name: name.trim() || '未命名軌跡', status: 'completed' as const, endedAt: now, updatedAt: now } : item) }))
     setSelectedTrackId(track.id)
@@ -480,6 +491,7 @@ function App() {
   }
   function deleteGpsTrack(track: GpsTrack) {
     if (!window.confirm(`確定刪除「${track.name}」？`)) return
+    if (gpsRecordingTrackIdRef.current === track.id) gpsRecordingTrackIdRef.current = null
     const now = new Date().toISOString()
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'deleted' as const, deletedAt: now, updatedAt: now } : item) }))
     if (selectedTrackId === track.id) setSelectedTrackId('')
