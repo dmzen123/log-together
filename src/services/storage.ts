@@ -166,8 +166,9 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * from its original single AppData object to the normalized relational tables.
  */
 const BROWSER_DATABASE_NAME = 'log-together-local'
-const BROWSER_DATABASE_VERSION = 1
+const BROWSER_DATABASE_VERSION = 2
 const OBJECT_STORE = 'app'
+const GPS_POINTS_STORE = 'gps_track_points'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
@@ -275,9 +276,28 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
       return
     }
     const request = indexedDB.open(BROWSER_DATABASE_NAME, BROWSER_DATABASE_VERSION)
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = event => {
       const db = request.result
+      const transaction = request.transaction
       if (!db.objectStoreNames.contains(OBJECT_STORE)) db.createObjectStore(OBJECT_STORE)
+      if (!db.objectStoreNames.contains(GPS_POINTS_STORE)) {
+        db.createObjectStore(GPS_POINTS_STORE, { keyPath: 'id' })
+      }
+
+      // Version 1 stored every GPS point inside the workspace snapshot.
+      // Move those points inside the same version-change transaction so the
+      // old snapshot is never cleared unless every point is accepted.
+      if (event.oldVersion < 2 && transaction) {
+        const appStore = transaction.objectStore(OBJECT_STORE)
+        const workspaceRequest = appStore.get(DATA_KEY)
+        workspaceRequest.onsuccess = () => {
+          const workspace = workspaceRequest.result as AppData | undefined
+          if (!workspace || !Array.isArray(workspace.gpsTrackPoints)) return
+          const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
+          for (const point of workspace.gpsTrackPoints) gpsStore.put(point)
+          appStore.put({ ...workspace, gpsTrackPoints: [] }, DATA_KEY)
+        }
+      }
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error ?? new Error('Unable to open local database'))
@@ -289,10 +309,19 @@ async function readFromIndexedDB(): Promise<AppData | null> {
   const db = await openBrowserDatabase()
   try {
     return await new Promise((resolve, reject) => {
-      const transaction = db.transaction(OBJECT_STORE, 'readonly')
-      const request = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
-      request.onsuccess = () => resolve(request.result ? normalizeAppData(request.result) : null)
-      request.onerror = () => reject(request.error ?? new Error('Unable to read local data'))
+      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readonly')
+      const workspaceRequest = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
+      const pointsRequest = transaction.objectStore(GPS_POINTS_STORE).getAll()
+      let workspace: unknown
+      let gpsTrackPoints: GpsTrackPoint[] = []
+      workspaceRequest.onsuccess = () => { workspace = workspaceRequest.result }
+      pointsRequest.onsuccess = () => {
+        gpsTrackPoints = Array.isArray(pointsRequest.result) ? pointsRequest.result as GpsTrackPoint[] : []
+      }
+      transaction.oncomplete = () => {
+        resolve(workspace ? normalizeAppData({ ...(workspace as AppData), gpsTrackPoints }) : null)
+      }
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to read local data'))
       transaction.onabort = () => reject(transaction.error ?? new Error('Local read transaction aborted'))
     })
   } finally {
@@ -304,8 +333,12 @@ async function writeToIndexedDB(data: AppData): Promise<void> {
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(OBJECT_STORE, 'readwrite')
-      transaction.objectStore(OBJECT_STORE).put(data, DATA_KEY)
+      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const workspaceSnapshot = { ...data, gpsTrackPoints: [] }
+      transaction.objectStore(OBJECT_STORE).put(workspaceSnapshot, DATA_KEY)
+      const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
+      gpsStore.clear()
+      for (const point of data.gpsTrackPoints) gpsStore.put(point)
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local data'))
       transaction.onabort = () => reject(transaction.error ?? new Error('Local write transaction aborted'))
