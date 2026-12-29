@@ -320,17 +320,17 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
   })
 }
 
-async function readFromIndexedDB(): Promise<AppData | null> {
+async function readFromIndexedDB(includeGpsTrackPoints = true): Promise<AppData | null> {
   const db = await openBrowserDatabase()
   try {
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readonly')
       const workspaceRequest = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
-      const pointsRequest = transaction.objectStore(GPS_POINTS_STORE).getAll()
+      const pointsRequest = includeGpsTrackPoints ? transaction.objectStore(GPS_POINTS_STORE).getAll() : null
       let workspace: unknown
       let gpsTrackPoints: GpsTrackPoint[] = []
       workspaceRequest.onsuccess = () => { workspace = workspaceRequest.result }
-      pointsRequest.onsuccess = () => {
+      if (pointsRequest) pointsRequest.onsuccess = () => {
         gpsTrackPoints = Array.isArray(pointsRequest.result) ? pointsRequest.result as GpsTrackPoint[] : []
       }
       transaction.oncomplete = () => {
@@ -437,6 +437,61 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
       transaction.oncomplete = () => resolve(result)
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to load latest GPS point'))
       transaction.onabort = () => reject(transaction.error ?? new Error('Latest GPS point read aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * Append a committed GPS batch without requiring the UI to retain the full
+ * history in memory. Duplicate IDs or (track, sequence) pairs abort the batch.
+ */
+export async function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
+  if (!points.length) return
+  const seen = new Set<string>()
+  for (const point of points) {
+    if (!point.id || !point.trackId || !Number.isSafeInteger(point.sequenceNo) || point.sequenceNo < 0 ||
+      !Number.isFinite(point.latitude) || point.latitude < -90 || point.latitude > 90 ||
+      !Number.isFinite(point.longitude) || point.longitude < -180 || point.longitude > 180 ||
+      !Number.isFinite(new Date(point.recordedAt).getTime())) {
+      throw new Error('GPS point batch contains invalid coordinates or metadata')
+    }
+    const key = point.trackId + ':' + point.sequenceNo
+    if (seen.has(key)) throw new Error('GPS point batch contains duplicate sequence numbers')
+    seen.add(key)
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    try {
+      for (const point of points) {
+        await nativeRun(
+          `INSERT INTO gps_track_points
+           (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
+          [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude,
+            point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
+        )
+      }
+      await nativeExecute('COMMIT')
+    } catch (error) {
+      try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
+      throw error
+    }
+    return
+  }
+
+  const db = await openBrowserDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
+      const store = transaction.objectStore(GPS_POINTS_STORE)
+      for (const point of points) store.add(point)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS point batch'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('GPS point batch was rolled back'))
     })
   } finally {
     db.close()
@@ -720,7 +775,7 @@ async function readNativeSnapshot(): Promise<AppData | null> {
   return normalizeAppData(parsed)
 }
 
-async function readNativeRelationalData(): Promise<AppData> {
+async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<AppData> {
   const requiredTables = [
     'users',
     'projects',
@@ -777,7 +832,9 @@ async function readNativeRelationalData(): Promise<AppData> {
   const speciesRows = await nativeQuery('SELECT * FROM species_catalog ORDER BY class_name, order_name, family, common_name')
   const attendanceRows = await nativeQuery("SELECT * FROM attendance_events WHERE user_id = 'local-user' ORDER BY recorded_at DESC, id DESC")
   const trackRows = await nativeQuery("SELECT * FROM gps_tracks WHERE creator_user_id = 'local-user' ORDER BY started_at DESC, id DESC")
-  const trackPointRows = await nativeQuery('SELECT * FROM gps_track_points ORDER BY track_id, sequence_no')
+  const trackPointRows = includeGpsTrackPoints
+    ? await nativeQuery('SELECT * FROM gps_track_points ORDER BY track_id, sequence_no')
+    : []
 
   const zonesByProject = new Map<string, Zone[]>()
   for (const row of zoneRows) {
@@ -1202,7 +1259,8 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
   }
 }
 
-export async function loadAppData(): Promise<AppData> {
+export async function loadAppData(options: { includeGpsTrackPoints?: boolean } = {}): Promise<AppData> {
+  const includeGpsTrackPoints = options.includeGpsTrackPoints !== false
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
     const metaTableRows = await nativeQuery(
@@ -1225,7 +1283,7 @@ export async function loadAppData(): Promise<AppData> {
       if (metaRows[0]?.value !== '1') {
         throw new Error('Local database migration status is invalid; saved data was not replaced')
       }
-      const saved = await readNativeRelationalData()
+      const saved = await readNativeRelationalData(includeGpsTrackPoints)
       lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTrackPoints: saved.gpsTrackPoints }
       setPersistedGpsPointBaseline(saved)
       lastPersistedNonGpsReferences = getNonGpsReferences(saved)
@@ -1254,7 +1312,7 @@ export async function loadAppData(): Promise<AppData> {
     return readLegacyLocalStorage() ?? createEmptyAppData()
   }
 
-  const saved = await readFromIndexedDB()
+  const saved = await readFromIndexedDB(includeGpsTrackPoints)
   if (saved) {
     lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTracks: saved.gpsTracks, gpsTrackPoints: saved.gpsTrackPoints }
     setPersistedGpsPointBaseline(saved)
