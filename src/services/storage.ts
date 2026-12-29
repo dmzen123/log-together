@@ -204,7 +204,21 @@ function normalizeAppData(value: unknown): AppData {
   })
   return {
     version: 3,
-    projects: parsed.projects,
+    projects: parsed.projects.map(project => {
+      const zones = Array.isArray(project.zones) ? project.zones : []
+      const members = Array.isArray(project.members) ? project.members : ['目前使用者']
+      return {
+        ...project,
+        zones: zones.map((zone, index) => ({
+          ...zone,
+          sortOrder: Number.isInteger(zone.sortOrder) ? zone.sortOrder : index,
+        })),
+        members: [...new Set(members
+          .filter((member): member is string => typeof member === 'string')
+          .map(member => member.trim())
+          .filter(Boolean))],
+      }
+    }),
     records,
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
