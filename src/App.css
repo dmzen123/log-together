@@ -56,3 +56,30 @@
 .attendance-list .record-row {
   align-items: center;
 }
+
+
+/* GPS track recording */
+.track-control-panel,.track-detail-panel{display:flex;flex-direction:column;gap:16px;background:var(--surface,#fff);border:1px solid var(--line,#dce5dc);border-radius:18px;padding:20px;margin:18px 0}
+.track-control-panel h2,.track-detail-panel h2{margin:8px 0 4px;font-size:1.15rem}
+.track-control-panel p,.track-detail-panel p{margin:4px 0;color:var(--muted,#68766b)}
+.track-actions{display:flex;gap:10px;flex-wrap:wrap}
+.track-state{display:inline-flex;align-items:center;width:max-content;border-radius:999px;padding:5px 10px;font-size:.78rem;font-weight:700;background:#edf2ed;color:#536653}
+.track-state.recording{background:#e6f4e9;color:#23743a}
+.track-state.paused{background:#fff3d9;color:#94651a}
+.track-state.completed{background:#edf0ed;color:#657165}
+.track-list{display:flex;flex-direction:column;gap:10px}
+.track-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface,#fff);border:1px solid var(--line,#dce5dc);border-radius:14px;padding:14px 16px}
+.track-row.selected{border-color:#557b5c;box-shadow:0 0 0 1px #557b5c inset}
+.track-row-main{display:flex;flex:1 1 220px;flex-direction:column;gap:5px;min-width:0}
+.track-row-main strong{overflow-wrap:anywhere}
+.track-row-main small,.track-control-panel small{color:var(--muted,#68766b)}
+.track-row .row-actions{display:flex;gap:7px;flex-wrap:wrap}
+.track-route-preview{background:#f3f6f1;border:1px solid #e0e8df;border-radius:14px;padding:12px;min-height:150px}
+.track-route-caption{font-size:.78rem;color:#637264;margin-bottom:8px}
+.track-route-preview svg{display:block;width:100%;height:190px;color:#426f4b}
+.track-route-preview p{padding:35px 10px;text-align:center}
+.track-point-list{display:flex;flex-direction:column;gap:0}
+.track-point-list>div{display:grid;grid-template-columns:90px minmax(0,1fr) 75px;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line,#e3e9e3);font-size:.85rem}
+.track-point-list small{color:var(--muted,#68766b);text-align:right}
+@media(min-width:760px){.track-control-panel{flex-direction:row;align-items:center;justify-content:space-between}.track-control-panel>div:first-child{flex:1}}
+@media(max-width:520px){.track-row{align-items:flex-start}.track-row .row-actions{width:100%}.track-point-list>div{grid-template-columns:70px minmax(0,1fr);font-size:.78rem}.track-point-list small{grid-column:2;text-align:left}}
