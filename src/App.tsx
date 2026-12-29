@@ -293,13 +293,9 @@ function App() {
     const pathParts: string[] = []
     let first: { x: number; y: number } | null = null
     let last: { x: number; y: number } | null = null
-    const sampledIndexes = Array.from(
-      { length: Math.ceil(selectedTrackPoints.length / stride) },
-      (_, index) => index * stride,
-    )
     const finalIndex = selectedTrackPoints.length - 1
-    if (sampledIndexes[sampledIndexes.length - 1] !== finalIndex) sampledIndexes.push(finalIndex)
-    for (const index of sampledIndexes) {
+    let lastSampledIndex = -1
+    const appendSampledPoint = (index: number) => {
       const projected = projectGpsPointAtZoomZero(selectedTrackPoints[index])
       const point = {
         x: projected.x * scale - startTileX * 256,
@@ -308,7 +304,10 @@ function App() {
       if (!first) first = point
       last = point
       pathParts.push(`${pathParts.length ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
+      lastSampledIndex = index
     }
+    for (let index = 0; index <= finalIndex; index += stride) appendSampledPoint(index)
+    if (lastSampledIndex !== finalIndex) appendSampledPoint(finalIndex)
     if (!first || !last) return null
     return {
       zoom,
@@ -343,12 +342,18 @@ function App() {
       bearing: number | null
     }) => {
       if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
-      if (!Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) || !Number.isFinite(location.time)) return
+      if (!Number.isFinite(location.latitude) || location.latitude < -90 || location.latitude > 90 ||
+        !Number.isFinite(location.longitude) || location.longitude < -180 || location.longitude > 180 ||
+        !Number.isFinite(location.time)) return
+      const recordedDate = new Date(location.time)
+      if (!Number.isFinite(recordedDate.getTime())) return
       const point = {
-        id: createId(), trackId, sequenceNo: 0, recordedAt: new Date(location.time).toISOString(),
+        id: createId(), trackId, sequenceNo: 0, recordedAt: recordedDate.toISOString(),
         latitude: location.latitude, longitude: location.longitude,
-        altitudeM: location.altitude, accuracyM: location.accuracy,
-        speedMps: location.speed, headingDegrees: location.bearing,
+        altitudeM: typeof location.altitude === 'number' && Number.isFinite(location.altitude) ? location.altitude : null,
+        accuracyM: Number.isFinite(location.accuracy) && location.accuracy >= 0 ? location.accuracy : null,
+        speedMps: typeof location.speed === 'number' && Number.isFinite(location.speed) && location.speed >= 0 ? location.speed : null,
+        headingDegrees: typeof location.bearing === 'number' && Number.isFinite(location.bearing) && location.bearing >= 0 && location.bearing < 360 ? location.bearing : null,
       }
       const current = lastGpsPointByTrack.current.get(trackId)
       if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
@@ -559,17 +564,39 @@ function App() {
   }
 
   function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
-    const points = data.gpsTrackPoints.filter(point => point.trackId === track.id)
-      .sort((a, b) => a.sequenceNo - b.sequenceNo || a.recordedAt.localeCompare(b.recordedAt) || a.id.localeCompare(b.id))
+    // The per-track cache is already ordered by sequence number after load,
+    // restore, append, and merge. Reuse it instead of filtering and sorting
+    // the entire workspace GPS array for every export.
+    const points = gpsPointsByTrack.current.get(track.id) ?? []
     if (!points.length) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
-    const content = format === 'gpx'
-      ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>${points.map(point => `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${xmlEscape(point.recordedAt)}</time></trkpt>`).join('')}</trkseg></trk></gpx>`
-      : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>${points.map(point => `${point.longitude},${point.latitude}${point.altitudeM === null ? '' : `,${point.altitudeM}`}`).join(' ')}</coordinates></LineString></Placemark></Document></kml>`
-    const url = URL.createObjectURL(new Blob([content], { type: 'application/xml;charset=utf-8' }))
+
+    // Build bounded-size text chunks. Blob accepts multiple parts, avoiding
+    // one additional full-track string plus the intermediate map/join arrays.
+    const parts: BlobPart[] = []
+    const chunkSize = 1000
+    parts.push(format === 'gpx'
+      ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>`
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>`)
+    for (let offset = 0; offset < points.length; offset += chunkSize) {
+      const end = Math.min(offset + chunkSize, points.length)
+      let chunk = ''
+      for (let index = offset; index < end; index += 1) {
+        const point = points[index]
+        if (format === 'gpx') {
+          chunk += `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${xmlEscape(point.recordedAt)}</time></trkpt>`
+        } else {
+          if (index > 0) chunk += ' '
+          chunk += `${point.longitude},${point.latitude}${point.altitudeM === null ? '' : `,${point.altitudeM}`}`
+        }
+      }
+      parts.push(chunk)
+    }
+    parts.push(format === 'gpx' ? '</trkseg></trk></gpx>' : '</coordinates></LineString></Placemark></Document></kml>')
+    const url = URL.createObjectURL(new Blob(parts, { type: 'application/xml;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url; link.download = `${track.name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`; link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setNotice(`${format.toUpperCase()} 軌跡檔已產生`)
+    setNotice(`${format.toUpperCase()} 軌跡檔已產生（${points.length.toLocaleString('zh-TW')} 個座標）`)
   }
 
   function exportLocalBackup() {
