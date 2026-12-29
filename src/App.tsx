@@ -620,8 +620,29 @@ function App() {
       if (!photos.every(photo => recordIds.has(photo.observationId) && typeof photo.localUri === 'string' && typeof photo.mimeType === 'string')) throw new Error('invalid')
       if (!histories.every(history => recordIds.has(history.recordId) && typeof history.changedAt === 'string' && history.before && history.after)) throw new Error('invalid')
       if (!attendance.every(event => (event.eventType === 'clock_in' || event.eventType === 'clock_out') && typeof event.recordedAt === 'string' && Number.isFinite(new Date(event.recordedAt).getTime()))) throw new Error('invalid')
-      if (!tracks.every(track => typeof track.name === 'string' && typeof track.startedAt === 'string' && Number.isFinite(new Date(track.startedAt).getTime()) && ['recording', 'paused', 'completed', 'deleted'].includes(track.status))) throw new Error('invalid')
-      if (!points.every(point => trackIds.has(point.trackId) && Number.isInteger(point.sequenceNo) && Number.isFinite(point.latitude) && Number.isFinite(point.longitude) && typeof point.recordedAt === 'string' && Number.isFinite(new Date(point.recordedAt).getTime()))) throw new Error('invalid')
+      if (!tracks.every(track =>
+        typeof track.name === 'string' &&
+        typeof track.startedAt === 'string' && Number.isFinite(new Date(track.startedAt).getTime()) &&
+        (track.endedAt === null || (typeof track.endedAt === 'string' && Number.isFinite(new Date(track.endedAt).getTime()) && track.endedAt >= track.startedAt)) &&
+        typeof track.createdAt === 'string' && Number.isFinite(new Date(track.createdAt).getTime()) &&
+        typeof track.updatedAt === 'string' && Number.isFinite(new Date(track.updatedAt).getTime()) &&
+        ['recording', 'paused', 'completed', 'deleted'].includes(track.status))) throw new Error('invalid')
+      const pointSequences = new Set<string>()
+      if (!points.every(point => {
+        if (!trackIds.has(point.trackId) ||
+          !Number.isSafeInteger(point.sequenceNo) || point.sequenceNo < 0 ||
+          !Number.isFinite(point.latitude) || point.latitude < -90 || point.latitude > 90 ||
+          !Number.isFinite(point.longitude) || point.longitude < -180 || point.longitude > 180 ||
+          typeof point.recordedAt !== 'string' || !Number.isFinite(new Date(point.recordedAt).getTime()) ||
+          (point.altitudeM !== null && !Number.isFinite(point.altitudeM)) ||
+          (point.accuracyM !== null && (!Number.isFinite(point.accuracyM) || point.accuracyM < 0)) ||
+          (point.speedMps !== null && (!Number.isFinite(point.speedMps) || point.speedMps < 0)) ||
+          (point.headingDegrees !== null && (!Number.isFinite(point.headingDegrees) || point.headingDegrees < 0 || point.headingDegrees >= 360))) return false
+        const sequenceKey = `${point.trackId}:${point.sequenceNo}`
+        if (pointSequences.has(sequenceKey)) return false
+        pointSequences.add(sequenceKey)
+        return true
+      })) throw new Error('invalid')
       if (!species.every(item => typeof item.commonName === 'string' && typeof item.scientificName === 'string')) throw new Error('invalid')
       if (!candidate.habitats!.every(item => typeof item === 'string') || !candidate.behaviors!.every(item => typeof item === 'string')) throw new Error('invalid')
 
