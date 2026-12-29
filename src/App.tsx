@@ -808,7 +808,7 @@ function App() {
       <div className="brand"><div className="brand-mark">✳</div><div><strong>LOG TOGETHER</strong><small>一起來記錄</small></div></div>
       <div className="side-caption">工作空間</div>
       <nav>{visibleNav.map(item => <button key={item.id} className={`nav-item ${page === item.id || (item.id === 'projects' && page === 'zones') || (item.id === 'projects' && page === 'records') ? 'active' : ''}`} onClick={() => setPage(item.id)}><span className="nav-icon">{item.icon}</span>{item.label}</button>)}</nav>
-      <div className="sidebar-bottom"><span className="avatar">{isAdmin ? '管' : '使'}</span><div className="profile"><strong>{isAdmin ? '本機管理員預覽' : '本機使用者'}</strong><small>{isAdmin ? '管理員介面預覽' : '本機資料模式'}</small></div><button className="role-toggle" title="切換介面預覽" onClick={() => setIsAdmin(!isAdmin)}>⇄</button></div>
+      <div className="sidebar-bottom"><span className="avatar">{isAdmin ? '管' : '使'}</span><div className="profile"><strong>{isAdmin ? '本機管理員預覽' : '本機使用者'}</strong><small>{isAdmin ? '管理員介面預覽' : '本機資料模式'}</small></div><button className="role-toggle" title="切換管理介面預覽（不代表真實權限）" onClick={() => { setIsAdmin(!isAdmin); setNotice('這只是本機管理介面預覽切換，尚未連接帳號登入，不代表已完成管理員權限驗證。') }}>⇄</button></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="breadcrumb">LOG TOGETHER <span>/</span> {page === 'zones' ? '案件分區' : page === 'records' ? '調查紀錄' : nav.find(n => n.id === page)?.label}</div><div className="top-actions"><span className="prototype-tag">本機資料測試版</span><span className="today-label">{today}</span></div></header>
