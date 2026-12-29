@@ -1113,11 +1113,7 @@ export function saveAppData(data: AppData): Promise<void> {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
       const newPoints = data.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
-      const changedTracks = data.gpsTracks.filter(track => {
-        const oldTrack = previous.gpsTracks.find(item => item.id === track.id)
-        return !oldTrack || JSON.stringify(track) !== JSON.stringify(oldTrack)
-      })
-      await appendBrowserGpsChanges(newPoints, changedTracks)
+      await appendBrowserGpsChanges(newPoints, data.gpsTracks)
       lastPersistedNativeSnapshot = {
         ...previous,
         gpsTracks: structuredClone(data.gpsTracks),
