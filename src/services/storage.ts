@@ -178,11 +178,22 @@ let nativeDatabaseReady: Promise<void> | null = null
 let appDataSaveQueue: Promise<void> = Promise.resolve()
 // Keep the last committed native snapshot so GPS callbacks can append only new points.
 let lastPersistedNativeSnapshot: AppData | null = null
+let lastPersistedGpsPointsSource: GpsTrackPoint[] | null = null
+let lastPersistedGpsPointCount = 0
+let lastPersistedFirstGpsPoint: GpsTrackPoint | undefined
+let lastPersistedLastGpsPoint: GpsTrackPoint | undefined
 type NonGpsReferences = Pick<AppData,
   'projects' | 'records' | 'photos' | 'recordHistory' |
   'attendanceEvents' | 'speciesCatalog' | 'habitats' | 'behaviors'
 >
 let lastPersistedNonGpsReferences: NonGpsReferences | null = null
+
+function setPersistedGpsPointBaseline(data: AppData): void {
+  lastPersistedGpsPointsSource = data.gpsTrackPoints
+  lastPersistedGpsPointCount = data.gpsTrackPoints.length
+  lastPersistedFirstGpsPoint = data.gpsTrackPoints[0]
+  lastPersistedLastGpsPoint = data.gpsTrackPoints[lastPersistedGpsPointCount - 1]
+}
 
 function getNonGpsReferences(data: AppData): NonGpsReferences {
   return {
@@ -980,19 +991,14 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   const previousReferences = lastPersistedNonGpsReferences
   if (!previous || !previousReferences || !sameNonGpsReferences(sourceReferences, previousReferences)) return false
 
-  // The UI only appends immutable point objects. Checking the first and last
-  // persisted objects detects a replaced history without scanning/serializing
-  // the entire track on every GPS callback. Imports/restores replace other
-  // workspace references and therefore take the full-write path.
-  const previousPointCount = previous.gpsTrackPoints.length
+  // The source array can grow in place between commits. Keep the committed
+  // length and boundary objects separately so append detection stays constant-time.
+  const previousPointCount = lastPersistedGpsPointCount
+  if (snapshot.gpsTrackPoints !== lastPersistedGpsPointsSource) return false
   if (snapshot.gpsTrackPoints.length < previousPointCount) return false
-  // A same-length replacement may represent an edit to an old point. Only
-  // accept it as unchanged when the exact source array is retained.
-  if (snapshot.gpsTrackPoints.length === previousPointCount &&
-    snapshot.gpsTrackPoints !== previous.gpsTrackPoints) return false
   if (previousPointCount > 0 && (
-    snapshot.gpsTrackPoints[0] !== previous.gpsTrackPoints[0] ||
-    snapshot.gpsTrackPoints[previousPointCount - 1] !== previous.gpsTrackPoints[previousPointCount - 1]
+    snapshot.gpsTrackPoints[0] !== lastPersistedFirstGpsPoint ||
+    snapshot.gpsTrackPoints[previousPointCount - 1] !== lastPersistedLastGpsPoint
   )) return false
 
   const currentTrackIds = new Set(snapshot.gpsTracks.map(track => track.id))
@@ -1005,7 +1011,7 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
   if (!previous) throw new Error('GPS append baseline is unavailable')
 
   const previousTracks = new Map(previous.gpsTracks.map(track => [track.id, track]))
-  const newPoints = snapshot.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
+  const newPoints = snapshot.gpsTrackPoints.slice(lastPersistedGpsPointCount)
   const changedTracks = snapshot.gpsTracks.filter(track =>
     JSON.stringify(track) !== JSON.stringify(previousTracks.get(track.id)),
   )
@@ -1073,6 +1079,7 @@ export async function loadAppData(): Promise<AppData> {
       }
       const saved = await readNativeRelationalData()
       lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTrackPoints: saved.gpsTrackPoints }
+      setPersistedGpsPointBaseline(saved)
       lastPersistedNonGpsReferences = getNonGpsReferences(saved)
       activeAdapter = 'sqlite'
       return saved
@@ -1084,6 +1091,7 @@ export async function loadAppData(): Promise<AppData> {
     const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
     await writeNativeRelationalData(initial)
     lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
+    setPersistedGpsPointBaseline(initial)
     lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'sqlite'
     return initial
@@ -1093,6 +1101,7 @@ export async function loadAppData(): Promise<AppData> {
     const saved = await readFromIndexedDB()
     if (saved) {
       lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTracks: saved.gpsTracks, gpsTrackPoints: saved.gpsTrackPoints }
+      setPersistedGpsPointBaseline(saved)
       lastPersistedNonGpsReferences = getNonGpsReferences(saved)
       activeAdapter = 'indexeddb'
       return saved
@@ -1103,6 +1112,7 @@ export async function loadAppData(): Promise<AppData> {
     const initial = legacy ?? createEmptyAppData()
     await writeToIndexedDB(initial)
     lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
+    setPersistedGpsPointBaseline(initial)
     lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'indexeddb'
     return initial
@@ -1119,7 +1129,7 @@ export function saveAppData(data: AppData): Promise<void> {
     if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
-      const newPoints = data.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
+      const newPoints = data.gpsTrackPoints.slice(lastPersistedGpsPointCount)
       await appendBrowserGpsChanges(newPoints, data.gpsTracks)
       lastPersistedNativeSnapshot = {
         ...previous,
@@ -1127,7 +1137,8 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data)
+    lastPersistedNonGpsReferences = sourceReferences
       return
     }
 
@@ -1143,7 +1154,8 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data)
+    lastPersistedNonGpsReferences = sourceReferences
       return
     }
 
@@ -1154,7 +1166,7 @@ export function saveAppData(data: AppData): Promise<void> {
       const previous = lastPersistedNativeSnapshot
       const preserveGpsTables = !!previous &&
         data.gpsTracks === previous.gpsTracks &&
-        data.gpsTrackPoints === previous.gpsTrackPoints
+        data.gpsTrackPoints === lastPersistedGpsPointsSource
       await writeNativeRelationalData(snapshot, preserveGpsTables)
       lastPersistedNativeSnapshot = {
         ...snapshot,
@@ -1162,7 +1174,8 @@ export function saveAppData(data: AppData): Promise<void> {
         gpsTracks: data.gpsTracks,
         gpsTrackPoints: data.gpsTrackPoints,
       }
-      lastPersistedNonGpsReferences = sourceReferences
+      setPersistedGpsPointBaseline(data)
+    lastPersistedNonGpsReferences = sourceReferences
       return
     }
     if (activeAdapter === 'localstorage') {
@@ -1176,13 +1189,14 @@ export function saveAppData(data: AppData): Promise<void> {
     const previous = lastPersistedNativeSnapshot
     const preserveGpsPoints = !!previous &&
       data.gpsTracks === previous.gpsTracks &&
-      data.gpsTrackPoints === previous.gpsTrackPoints
+      data.gpsTrackPoints === lastPersistedGpsPointsSource
     await writeToIndexedDB(snapshot, preserveGpsPoints)
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
       gpsTrackPoints: data.gpsTrackPoints,
     }
+    setPersistedGpsPointBaseline(data)
     lastPersistedNonGpsReferences = sourceReferences
   })
   // Keep later saves running even if one earlier write failed; return the
