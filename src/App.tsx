@@ -70,6 +70,7 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
+  const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
@@ -111,11 +112,16 @@ function App() {
     loadAppData().then(loaded => {
       if (!active) return
       const latestPoints = new Map<string, GpsTrackPoint>()
+      const pointsByTrack = new Map<string, GpsTrackPoint[]>()
       for (const point of loaded.gpsTrackPoints) {
+        const trackPoints = pointsByTrack.get(point.trackId) ?? []
+        trackPoints.push(point)
+        pointsByTrack.set(point.trackId, trackPoints)
         const previous = latestPoints.get(point.trackId)
         if (!previous || point.sequenceNo > previous.sequenceNo) latestPoints.set(point.trackId, point)
       }
       lastGpsPointByTrack.current = latestPoints
+      gpsPointsByTrack.current = pointsByTrack
       setData(loaded)
       setDataReady(true)
     }).catch(() => {
@@ -212,13 +218,9 @@ function App() {
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
   // Build counts in one pass instead of rescanning every GPS point once per visible track.
-  const gpsPointCounts = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const point of data.gpsTrackPoints) {
-      counts.set(point.trackId, (counts.get(point.trackId) ?? 0) + 1)
-    }
-    return counts
-  }, [data.gpsTrackPoints])
+  const gpsPointCounts = useMemo(() => (
+    new Map(Array.from(gpsPointsByTrack.current, ([trackId, points]) => [trackId, points.length]))
+  ), [data.gpsTrackPoints])
   const visibleGpsTracks = useMemo(() => (
     data.gpsTracks
       .filter(track => track.status !== 'deleted')
@@ -229,7 +231,7 @@ function App() {
   // create an unbounded path string. Original GPS points remain untouched for export.
   const selectedTrackPoints = useMemo(() => (
     page === 'tracks' && selectedTrack
-      ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id)
+      ? gpsPointsByTrack.current.get(selectedTrack.id) ?? []
       : []
   ), [page, selectedTrack?.id, data.gpsTrackPoints])
   const trackMap = useMemo(() => {
@@ -334,6 +336,9 @@ function App() {
       if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
+      const trackPoints = gpsPointsByTrack.current.get(trackId) ?? []
+      trackPoints.push(nextPoint)
+      gpsPointsByTrack.current.set(trackId, trackPoints)
       setData(prev => {
         if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
         return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, nextPoint] }
@@ -505,6 +510,9 @@ function App() {
       trackId: mergedId,
       sequenceNo: index,
     }))
+    const mergedTrackPoints = gpsPointsByTrack.current.get(mergedId) ?? []
+    mergedTrackPoints.push(...mergedPoints)
+    gpsPointsByTrack.current.set(mergedId, mergedTrackPoints)
     setData(prev => ({
       ...prev,
       gpsTracks: [mergedTrack, ...prev.gpsTracks],
@@ -585,6 +593,17 @@ function App() {
       setNotice('正在驗證並保存備份資料，請勿關閉程式。')
       await saveAppData(candidate as AppData)
       const restored = await loadAppData()
+      const restoredPointsByTrack = new Map<string, GpsTrackPoint[]>()
+      const restoredLatestPoints = new Map<string, GpsTrackPoint>()
+      for (const point of restored.gpsTrackPoints) {
+        const trackPoints = restoredPointsByTrack.get(point.trackId) ?? []
+        trackPoints.push(point)
+        restoredPointsByTrack.set(point.trackId, trackPoints)
+        const previous = restoredLatestPoints.get(point.trackId)
+        if (!previous || point.sequenceNo > previous.sequenceNo) restoredLatestPoints.set(point.trackId, point)
+      }
+      gpsPointsByTrack.current = restoredPointsByTrack
+      lastGpsPointByTrack.current = restoredLatestPoints
       setData(restored)
       setDataLoadFailed(false)
       setDataReady(true)
