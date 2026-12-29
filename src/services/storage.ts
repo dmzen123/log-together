@@ -966,6 +966,7 @@ export async function loadAppData(): Promise<AppData> {
         throw new Error('Local database migration status is invalid; saved data was not replaced')
       }
       const saved = await readNativeRelationalData()
+      lastPersistedNativeSnapshot = structuredClone(saved)
       activeAdapter = 'sqlite'
       return saved
     }
@@ -975,6 +976,7 @@ export async function loadAppData(): Promise<AppData> {
     const saved = await readNativeSnapshot()
     const initial = saved ?? readLegacyLocalStorage() ?? createEmptyAppData()
     await writeNativeRelationalData(initial)
+    lastPersistedNativeSnapshot = structuredClone(initial)
     activeAdapter = 'sqlite'
     return initial
   }
