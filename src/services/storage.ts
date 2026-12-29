@@ -599,6 +599,10 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
  */
 let gpsPointAppendFailure: unknown = null
 
+export async function waitForGpsStorageIdle(): Promise<void> {
+  await appDataSaveQueue
+}
+
 export async function resetGpsPointAppendFailure(): Promise<void> {
   await appDataSaveQueue
   gpsPointAppendFailure = null
