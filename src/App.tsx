@@ -204,9 +204,13 @@ function App() {
   const activeTrackId = activeTrack?.id
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
-  const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
+  // Track points are appended in sequence order and loaded from SQLite in that same order.
+  // Avoid sorting the full history on every GPS-driven render, and skip map work off the tracks page.
+  const selectedTrackPoints = page === 'tracks' && selectedTrack
+    ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id)
+    : []
   const trackMap = (() => {
-    if (!selectedTrackPoints.length) return null
+    if (page !== 'tracks' || !selectedTrackPoints.length) return null
     const projectAtZoomZero = (point: GpsTrackPoint) => {
       const latitude = Math.max(-85.05112878, Math.min(85.05112878, point.latitude))
       const sin = Math.sin(latitude * Math.PI / 180)
