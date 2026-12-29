@@ -473,7 +473,8 @@ function App() {
       return
     }
     const tracks = sourceTracks as GpsTrack[]
-    const points = mergeTrackIds.flatMap(trackId => data.gpsTrackPoints.filter(point => point.trackId === trackId))
+    const selectedTrackIds = new Set(mergeTrackIds)
+    const points = data.gpsTrackPoints.filter(point => selectedTrackIds.has(point.trackId))
       .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) || a.sequenceNo - b.sequenceNo)
     if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
     const defaultName = tracks.map(track => track.name).join('＋')
@@ -619,14 +620,22 @@ function App() {
       ['案件', '案件狀態', '分區數', '調查紀錄筆數', '成員'],
       ...projects.map(project => [project.name, project.status, project.zones.length, data.records.filter(record => !record.deletedAt && record.projectId === project.id).length, (project.members ?? []).join('、')]),
     ]
-    const visibleTracks = data.gpsTracks.filter(track => track.status !== 'deleted' && !track.deletedAt)
+    const visibleTracks = data.gpsTracks
+      .filter(track => track.status !== 'deleted' && !track.deletedAt)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    const visibleTrackNames = new Map(visibleTracks.map(track => [track.id, track.name]))
+    const exportedTrackPoints = data.gpsTrackPoints.filter(point => visibleTrackNames.has(point.trackId))
+    const exportedTrackPointCounts = new Map<string, number>()
+    for (const point of exportedTrackPoints) {
+      exportedTrackPointCounts.set(point.trackId, (exportedTrackPointCounts.get(point.trackId) ?? 0) + 1)
+    }
     const trackRows: XlsxCell[][] = [
       ['軌跡名稱', '開始時間', '結束時間', '狀態', '座標點數', '建立時間', '軌跡 ID'],
-      ...visibleTracks.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(track => [track.name, track.startedAt, track.endedAt ?? '', track.status === 'completed' ? '已完成' : track.status === 'paused' ? '已暫停' : '記錄中', data.gpsTrackPoints.filter(point => point.trackId === track.id).length, track.createdAt, track.id]),
+      ...visibleTracks.map(track => [track.name, track.startedAt, track.endedAt ?? '', track.status === 'completed' ? '已完成' : track.status === 'paused' ? '已暫停' : '記錄中', exportedTrackPointCounts.get(track.id) ?? 0, track.createdAt, track.id]),
     ]
     const trackPointRows: XlsxCell[][] = [
       ['軌跡名稱', '序號', '記錄時間', '緯度', '經度', '海拔（公尺）', '精度（公尺）', '速度（m/s）', '方向（度）'],
-      ...data.gpsTrackPoints.filter(point => visibleTracks.some(track => track.id === point.trackId)).sort((a, b) => a.recordedAt.localeCompare(b.recordedAt)).map(point => [visibleTracks.find(track => track.id === point.trackId)?.name ?? '', point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees]),
+      ...exportedTrackPoints.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt)).map(point => [visibleTrackNames.get(point.trackId) ?? '', point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees]),
     ]
     const photoRows: XlsxCell[][] = [
       ['物種紀錄', '照片格式', '檔案大小（KB）', '加入時間', '照片 ID'],
