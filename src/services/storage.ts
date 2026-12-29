@@ -329,16 +329,29 @@ async function readFromIndexedDB(): Promise<AppData | null> {
   }
 }
 
-async function appendBrowserGpsChanges(points: GpsTrackPoint[]): Promise<void> {
-  if (points.length === 0) return
+async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack[]): Promise<void> {
+  if (points.length === 0 && tracks.length === 0) return
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
-      const store = transaction.objectStore(GPS_POINTS_STORE)
-      for (const point of points) store.add(point)
+      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
+      for (const point of points) gpsStore.add(point)
+
+      // Keep track metadata (recording/paused/completed status and names) in
+      // the workspace snapshot in the same transaction as the point append.
+      const appStore = transaction.objectStore(OBJECT_STORE)
+      const workspaceRequest = appStore.get(DATA_KEY)
+      workspaceRequest.onsuccess = () => {
+        const workspace = workspaceRequest.result as AppData | undefined
+        if (!workspace) {
+          transaction.abort()
+          return
+        }
+        appStore.put({ ...workspace, gpsTracks: tracks, gpsTrackPoints: [] }, DATA_KEY)
+      }
       transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS points'))
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS data'))
       transaction.onabort = () => reject(transaction.error ?? new Error('GPS append transaction aborted'))
     })
   } finally {
@@ -1100,9 +1113,14 @@ export function saveAppData(data: AppData): Promise<void> {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
       const newPoints = data.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
-      await appendBrowserGpsChanges(newPoints)
+      const changedTracks = data.gpsTracks.filter(track => {
+        const oldTrack = previous.gpsTracks.find(item => item.id === track.id)
+        return !oldTrack || JSON.stringify(track) !== JSON.stringify(oldTrack)
+      })
+      await appendBrowserGpsChanges(newPoints, changedTracks)
       lastPersistedNativeSnapshot = {
         ...previous,
+        gpsTracks: structuredClone(data.gpsTracks),
         gpsTrackPoints: data.gpsTrackPoints,
       }
       lastPersistedNonGpsReferences = sourceReferences
