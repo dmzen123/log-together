@@ -1448,7 +1448,7 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
        ON CONFLICT(id) DO UPDATE SET
          payload_json = excluded.payload_json,
          updated_at = excluded.updated_at`,
-      [JSON.stringify(normalized), now],
+      [JSON.stringify({ ...normalized, gpsTrackPoints: [] }), now],
     )
     await nativeRun(
       `INSERT INTO app_meta (key, value, updated_at)
