@@ -536,7 +536,7 @@ function App() {
       ? prev.filter(id => id !== track.id)
       : prev.length < 2 ? [...prev, track.id] : [prev[1], track.id])
   }
-  function mergeGpsTracks() {
+  async function mergeGpsTracks() {
     if (mergeTrackIds.length !== 2) return
     const sourceTracks = mergeTrackIds.map(id => data.gpsTracks.find(track => track.id === id))
     if (sourceTracks.some(track => !track || track.status !== 'completed')) {
@@ -545,102 +545,109 @@ function App() {
       return
     }
     const tracks = sourceTracks as GpsTrack[]
-    const selectedTrackIds = new Set(mergeTrackIds)
-    const points = data.gpsTrackPoints.filter(point => selectedTrackIds.has(point.trackId))
-      .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
-        a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
-    if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
     const defaultName = tracks.map(track => track.name).join('＋')
     const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
     if (name === null) return
-    const now = new Date().toISOString()
-    const mergedId = createId()
-    const mergedTrack: GpsTrack = {
-      id: mergedId,
-      name: name.trim() || defaultName,
-      startedAt: tracks.map(track => track.startedAt).sort()[0],
-      endedAt: [...tracks.map(track => track.endedAt ?? track.startedAt)].sort().slice(-1)[0] ?? now,
-      status: 'completed',
-      createdAt: now,
-      updatedAt: now,
+    setNotice('正在分批讀取兩條原始軌跡，請稍候。')
+    try {
+      const points = await loadAllGpsTrackPoints(tracks)
+      points.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
+        a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
+      if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
+      const now = new Date().toISOString()
+      const mergedId = createId()
+      const mergedTrack: GpsTrack = {
+        id: mergedId,
+        name: name.trim() || defaultName,
+        startedAt: tracks.map(track => track.startedAt).sort()[0],
+        endedAt: [...tracks.map(track => track.endedAt ?? track.startedAt)].sort().slice(-1)[0] ?? now,
+        status: 'completed',
+        createdAt: now,
+        updatedAt: now,
+      }
+      let mergedBounds: GpsProjectedBounds | undefined
+      const mergedPoints: GpsTrackPoint[] = []
+      for (let offset = 0; offset < points.length; offset += 1000) {
+        const batch = points.slice(offset, offset + 1000).map((point, index) => ({
+          ...point, id: createId(), trackId: mergedId, sequenceNo: offset + index,
+        }))
+        await appendGpsTrackPoints(batch)
+        for (const point of batch) mergedBounds = extendGpsBounds(mergedBounds, point)
+        mergedPoints.push(...batch)
+      }
+      gpsPointsByTrack.current.set(mergedId, mergedPoints)
+      if (mergedBounds) gpsBoundsByTrack.current.set(mergedId, mergedBounds)
+      setGpsPointCounts(prev => new Map(prev).set(mergedId, mergedPoints.length))
+      setData(prev => ({ ...prev, gpsTracks: [mergedTrack, ...prev.gpsTracks] }))
+      setGpsPointRevision(revision => revision + 1)
+      setSelectedTrackId(mergedId)
+      setMergeTrackIds([])
+      setNotice('已建立合併後的新軌跡；原始軌跡完整保留')
+    } catch {
+      setNotice('合併過程發生錯誤；原始軌跡未刪除，請檢查新軌跡是否完整後再重試')
     }
-    const mergedPoints: GpsTrackPoint[] = points.map((point, index) => ({
-      ...point,
-      id: createId(),
-      trackId: mergedId,
-      sequenceNo: index,
-    }))
-    const mergedTrackPoints = gpsPointsByTrack.current.get(mergedId) ?? []
-    mergedTrackPoints.push(...mergedPoints)
-    gpsPointsByTrack.current.set(mergedId, mergedTrackPoints)
-    const allTrackPoints = [...gpsTrackPointsRef.current, ...mergedPoints]
-    gpsTrackPointsRef.current = allTrackPoints
-    let mergedBounds: GpsProjectedBounds | undefined
-    for (const point of mergedPoints) mergedBounds = extendGpsBounds(mergedBounds, point)
-    if (mergedBounds) gpsBoundsByTrack.current.set(mergedId, mergedBounds)
-    setData(prev => ({
-      ...prev,
-      gpsTracks: [mergedTrack, ...prev.gpsTracks],
-      gpsTrackPoints: allTrackPoints,
-    }))
-    setGpsPointRevision(revision => revision + 1)
-    setSelectedTrackId(mergedId)
-    setMergeTrackIds([])
-    setNotice('已建立合併後的新軌跡；原始軌跡完整保留')
   }
 
-  function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
-    // The per-track cache is already ordered by sequence number after load,
-    // restore, append, and merge. Reuse it instead of filtering and sorting
-    // the entire workspace GPS array for every export.
-    const points = gpsPointsByTrack.current.get(track.id) ?? []
-    if (!points.length) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
-
-    // Build bounded-size text chunks. Blob accepts multiple parts, avoiding
-    // one additional full-track string plus the intermediate map/join arrays.
+  async function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
+    const pointCount = gpsPointCounts.get(track.id) ?? 0
+    if (!pointCount) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
+    setNotice(`正在分批匯出 ${pointCount.toLocaleString('zh-TW')} 個 GPS 座標…`)
     const parts: BlobPart[] = []
-    const chunkSize = 1000
     parts.push(format === 'gpx'
       ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>`
       : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>`)
-    for (let offset = 0; offset < points.length; offset += chunkSize) {
-      const end = Math.min(offset + chunkSize, points.length)
-      let chunk = ''
-      for (let index = offset; index < end; index += 1) {
-        const point = points[index]
-        if (format === 'gpx') {
-          chunk += `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${xmlEscape(point.recordedAt)}</time></trkpt>`
-        } else {
-          if (index > 0) chunk += ' '
-          chunk += `${point.longitude},${point.latitude}${point.altitudeM === null ? '' : `,${point.altitudeM}`}`
+    try {
+      const pageSize = 2000
+      let offset = 0
+      while (offset < pointCount) {
+        const points = await loadGpsTrackPoints(track.id, offset, pageSize)
+        if (!points.length) throw new Error('GPS point page missing')
+        let chunk = ''
+        for (let index = 0; index < points.length; index += 1) {
+          const point = points[index]
+          const globalIndex = offset + index
+          if (format === 'gpx') {
+            chunk += `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${xmlEscape(point.recordedAt)}</time></trkpt>`
+          } else {
+            if (globalIndex > 0) chunk += ' '
+            chunk += `${point.longitude},${point.latitude}${point.altitudeM === null ? '' : `,${point.altitudeM}`}`
+          }
         }
+        parts.push(chunk)
+        offset += points.length
       }
-      parts.push(chunk)
+      parts.push(format === 'gpx' ? '</trkseg></trk></gpx>' : '</coordinates></LineString></Placemark></Document></kml>')
+      const url = URL.createObjectURL(new Blob(parts, { type: 'application/xml;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url; link.download = `${track.name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`; link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setNotice(`${format.toUpperCase()} 軌跡檔已產生（${offset.toLocaleString('zh-TW')} 個座標）`)
+    } catch {
+      setNotice('軌跡匯出未完成；原始座標仍保留在本機，請稍後重試')
     }
-    parts.push(format === 'gpx' ? '</trkseg></trk></gpx>' : '</coordinates></LineString></Placemark></Document></kml>')
-    const url = URL.createObjectURL(new Blob(parts, { type: 'application/xml;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url; link.download = `${track.name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`; link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setNotice(`${format.toUpperCase()} 軌跡檔已產生（${points.length.toLocaleString('zh-TW')} 個座標）`)
   }
-
-  function exportLocalBackup() {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-    const backup = {
-      format: 'LOG_TOGETHER_LOCAL_BACKUP',
-      formatVersion: 1,
-      exportedAt: new Date().toISOString(),
-      appData: data,
+  async function exportLocalBackup() {
+    setNotice('正在分批讀取完整 GPS 軌跡並建立備份，請勿關閉程式。')
+    try {
+      const completePoints = await loadAllGpsTrackPoints(data.gpsTracks)
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
+      const backup = {
+        format: 'LOG_TOGETHER_LOCAL_BACKUP',
+        formatVersion: 1,
+        exportedAt: new Date().toISOString(),
+        appData: { ...data, gpsTrackPoints: completePoints },
+      }
+      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `LOG_TOGETHER_本機完整備份_${timestamp}.json`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setNotice(`本機完整備份已匯出，包含 ${completePoints.length.toLocaleString('zh-TW')} 個 GPS 座標；請將備份檔另存到安全位置`)
+    } catch {
+      setNotice('完整備份未完成；原始資料仍保留在本機，請稍後重試')
     }
-    const blob = new Blob([JSON.stringify(backup)], { type: 'application/json;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `LOG_TOGETHER_本機完整備份_${timestamp}.json`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    setNotice('本機完整備份已匯出；請將備份檔另存到安全位置')
   }
 
   async function importLocalBackup(file?: File) {
