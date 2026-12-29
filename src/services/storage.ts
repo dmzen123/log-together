@@ -983,6 +983,10 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   // workspace references and therefore take the full-write path.
   const previousPointCount = previous.gpsTrackPoints.length
   if (snapshot.gpsTrackPoints.length < previousPointCount) return false
+  // A same-length replacement may represent an edit to an old point. Only
+  // accept it as unchanged when the exact source array is retained.
+  if (snapshot.gpsTrackPoints.length === previousPointCount &&
+    snapshot.gpsTrackPoints !== previous.gpsTrackPoints) return false
   if (previousPointCount > 0 && (
     snapshot.gpsTrackPoints[0] !== previous.gpsTrackPoints[0] ||
     snapshot.gpsTrackPoints[previousPointCount - 1] !== previous.gpsTrackPoints[previousPointCount - 1]
