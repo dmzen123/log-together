@@ -278,9 +278,10 @@ function App() {
         const pageSize = 2000
         let offset = 0
         let afterSequenceNo = -1
+        let afterPointId = ''
         let noProgressRetries = 0
         while (offset < Math.max(initialPointCount, gpsPointCountsRef.current.get(selectedTrackId) ?? 0)) {
-          const batch = await loadGpsTrackPointsAfter(selectedTrackId, afterSequenceNo, pageSize)
+          const batch = await loadGpsTrackPointsAfter(selectedTrackId, afterSequenceNo, pageSize, afterPointId)
           if (cancelled) return
           if (!batch.length) {
             noProgressRetries += 1
@@ -307,6 +308,7 @@ function App() {
           }
           offset += batch.length
           afterSequenceNo = batch[batch.length - 1].sequenceNo
+          afterPointId = batch[batch.length - 1].id
         }
         if (cancelled) return
         const latest = recent[recent.length - 1]
@@ -765,8 +767,9 @@ function App() {
       const pageSize = 2000
       let offset = 0
       let afterSequenceNo = -1
+      let afterPointId = ''
       while (offset < pointCount) {
-        const points = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize)
+        const points = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize, afterPointId)
         if (!points.length) throw new Error('GPS point page missing')
         let chunk = ''
         for (let index = 0; index < points.length; index += 1) {
@@ -782,6 +785,7 @@ function App() {
         parts.push(chunk)
         offset += points.length
         afterSequenceNo = points[points.length - 1].sequenceNo
+        afterPointId = points[points.length - 1].id
       }
       parts.push(format === 'gpx' ? '</trkseg></trk></gpx>' : '</coordinates></LineString></Placemark></Document></kml>')
       const url = URL.createObjectURL(new Blob(parts, { type: 'application/xml;charset=utf-8' }))
@@ -818,10 +822,12 @@ function App() {
         const cutoff = cutoffs[backupData.gpsTracks.findIndex(item => item.id === track.id)]
         if (!cutoff) continue
         let afterSequenceNo = -1
-        while (afterSequenceNo < cutoff.sequenceNo) {
-          const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, 2000)
+        let afterPointId = ''
+        while (afterSequenceNo < cutoff.sequenceNo || (afterSequenceNo === cutoff.sequenceNo && afterPointId < cutoff.id)) {
+          const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, 2000, afterPointId)
           if (!page.length) break
-          const included = page.filter(point => point.sequenceNo <= cutoff.sequenceNo)
+          const included = page.filter(point => point.sequenceNo < cutoff.sequenceNo ||
+            (point.sequenceNo === cutoff.sequenceNo && point.id.localeCompare(cutoff.id) <= 0))
           if (included.length) {
             const chunk = included.map(point => JSON.stringify(point)).join(',')
             parts.push((firstPoint ? '' : ',') + chunk)
@@ -829,8 +835,10 @@ function App() {
             exportedPointCount += included.length
           }
           const last = page[page.length - 1]
-          if (last.sequenceNo > cutoff.sequenceNo || page.length < 2000) break
+          if ((last.sequenceNo > cutoff.sequenceNo ||
+            (last.sequenceNo === cutoff.sequenceNo && last.id.localeCompare(cutoff.id) >= 0)) || page.length < 2000) break
           afterSequenceNo = last.sequenceNo
+          afterPointId = last.id
         }
       }
       parts.push(']' + suffix + '}')
