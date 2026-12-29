@@ -50,6 +50,7 @@ function App() {
   const [selectedZoneId, setSelectedZoneId] = useState('')
   const [notice, setNotice] = useState('')
   const [projectForm, setProjectForm] = useState(false)
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false)
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
   const [projectDraft, setProjectDraft] = useState({ name: '', startDate: todayISO(), endDate: todayISO(), description: '' })
   const [zoneForm, setZoneForm] = useState(false)
@@ -86,6 +87,7 @@ function App() {
   }, [data, dataReady, dataLoadFailed])
 
   const projects = data.projects
+  const visibleProjects = data.projects.filter(project => showArchivedProjects ? !!project.archivedAt : !project.archivedAt).sort((a, b) => b.startDate.localeCompare(a.startDate) || b.createdAt.localeCompare(a.createdAt))
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
@@ -479,6 +481,22 @@ function App() {
     setData(prev => ({ ...prev, projects: prev.projects.map(p => p.id === project.id ? { ...p, status } : p) }))
     setNotice(status === '已完成' ? '案件已標記為完成，資料仍保留' : '案件已重新開放')
   }
+  function archiveProject(project: Project) {
+    if (project.status !== '已完成') { setNotice('請先將案件標記為完成，再封存'); return }
+    if (!window.confirm(`確定封存「${project.name}」？封存後會從一般案件列表隱藏，所有調查資料仍會保留。`)) return
+    const archivedAt = new Date().toISOString()
+    setData(prev => ({ ...prev, projects: prev.projects.map(item => item.id === project.id ? { ...item, archivedAt } : item) }))
+    if (selectedProjectId === project.id) { setSelectedProjectId(''); setSelectedZoneId('') }
+    setNotice('案件已封存；可在「已封存案件」中還原')
+  }
+  function restoreProject(project: Project) {
+    setData(prev => ({ ...prev, projects: prev.projects.map(item => {
+      if (item.id !== project.id) return item
+      const { archivedAt: _archivedAt, ...rest } = item
+      return rest
+    }) }))
+    setNotice('案件已還原至我的案件')
+  }
   function addZone() {
     if (!selectedProject || !zoneName.trim()) return
     const zone: Zone = { id: createId(), name: zoneName.trim(), sortOrder: selectedProject.zones.length }
@@ -695,9 +713,9 @@ function App() {
           <div className="section-heading"><div><h2>我的案件</h2><p>選擇案件，進入分區開始調查</p></div><button className="text-button" onClick={() => setPage('projects')}>查看全部 →</button></div>
           {projects.length ? <div className="project-grid">{projects.slice(0, 2).map(p => <button className="project-card" key={p.id} onClick={() => goToProject(p)}><div className="project-card-top"><span className="project-symbol">⌖</span><span className="status-pill live">{p.status}</span></div><h3>{p.name}</h3><p>▦　{p.startDate} – {p.endDate}</p><div className="project-card-bottom"><span>▤ {p.zones.length} 個分區</span><span>♙ {p.members.length} 位成員</span></div></button>)}</div> : <div className="empty-panel"><h3>目前還沒有案件</h3><p>建立第一個調查案件，就可以開始新增分區及調查紀錄。</p><button className="primary-button" onClick={openNewProject}>＋ 建立案件</button></div>}
         </>}
-        {page === 'projects' && <><div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>我的案件</h1><p>建立調查行程，並管理案件資料。</p></div><button className="primary-button" onClick={openNewProject}>＋ 建立案件</button></div>
+        {page === 'projects' && <><div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
           {projectForm && <div className="form-panel"><h3>{editingProjectId ? '修改案件' : '建立新案件'}</h3><div className="form-grid"><label>案件名稱<input value={projectDraft.name} onChange={e => setProjectDraft({ ...projectDraft, name: e.target.value })} placeholder="例如：1151225 大雪山調查"/></label><label>案件說明（選填）<input value={projectDraft.description} onChange={e => setProjectDraft({ ...projectDraft, description: e.target.value })} placeholder="簡短說明"/></label><label>開始日期<input type="date" value={projectDraft.startDate} onChange={e => setProjectDraft({ ...projectDraft, startDate: e.target.value })}/></label><label>結束日期<input type="date" value={projectDraft.endDate} onChange={e => setProjectDraft({ ...projectDraft, endDate: e.target.value })}/></label></div><div className="form-actions"><button className="secondary-button" onClick={() => setProjectForm(false)}>取消</button><button className="primary-button" onClick={saveProject}>保存案件</button></div></div>}
-          {projects.length ? <div className="project-list">{projects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.startDate} ～ {p.endDate}　·　{p.zones.length} 個分區</p><div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div></div><div className="row-actions"><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button></div></div>)}</div> : <div className="empty-panel"><h3>目前還沒有案件</h3><p>按「建立案件」新增第一個調查行程。</p></div>}
+          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.startDate} ～ {p.endDate}　·　{p.zones.length} 個分區</p><div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div></div><div className="row-actions"><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
         </>}
         {page === 'zones' && <><div className="page-heading"><div><div className="eyebrow">PROJECT ZONES</div><h1>{selectedProject?.name ?? '案件分區'}</h1><p>選擇分區後，才能新增該分區的調查紀錄。</p></div><button className="outline-button" onClick={() => setPage('projects')}>← 返回案件</button></div>
           {selectedProject ? <><div className="section-heading"><div><h2>調查分區</h2><p>分區依照設定順序排列。</p></div><button className="primary-button" onClick={() => setZoneForm(true)}>＋ 新增分區</button></div>{zoneForm && <div className="form-panel"><h3>新增分區</h3><label>分區名稱<input value={zoneName} onChange={e => setZoneName(e.target.value)} placeholder="例如：大雪山基地"/></label><div className="form-actions"><button className="secondary-button" onClick={() => setZoneForm(false)}>取消</button><button className="primary-button" onClick={addZone}>保存分區</button></div></div>}<div className="project-list">{[...selectedProject.zones].sort((a,b) => a.sortOrder-b.sortOrder).map((z, i) => <div className="project-row" key={z.id}><div className="project-symbol">⌖</div><div className="project-info"><h3>{z.name}</h3><p>{records.filter(r => r.zoneId === z.id).length} 筆調查紀錄</p></div><div className="row-actions"><button className="outline-button" onClick={() => { setSelectedZoneId(z.id); setPage('records') }}>進入分區 →</button><button className="secondary-button" onClick={() => moveZone(z.id, -1)} disabled={i === 0}>上移</button><button className="secondary-button" onClick={() => moveZone(z.id, 1)} disabled={i === selectedProject.zones.length - 1}>下移</button><button className="secondary-button" onClick={() => renameZone(z)}>改名</button><button className="secondary-button" onClick={() => deleteZone(z)}>刪除</button></div></div>)}</div></> : <div className="empty-panel"><p>請先從我的案件選擇案件。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
