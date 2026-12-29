@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -268,8 +268,9 @@ function App() {
         let bounds: GpsProjectedBounds | undefined
         const pageSize = 2000
         let offset = 0
+        let afterSequenceNo = -1
         while (offset < pointCount) {
-          const batch = await loadGpsTrackPoints(selectedTrackId, offset, pageSize)
+          const batch = await loadGpsTrackPointsAfter(selectedTrackId, afterSequenceNo, pageSize)
           if (cancelled) return
           for (let index = 0; index < batch.length; index += 1) {
             const point = batch[index]
@@ -279,8 +280,10 @@ function App() {
             recent.push(point)
             if (recent.length > 8) recent.shift()
           }
-          if (batch.length < pageSize) break
+          if (!batch.length) break
           offset += batch.length
+          afterSequenceNo = batch[batch.length - 1].sequenceNo
+          if (batch.length < pageSize) break
         }
         if (cancelled) return
         const latest = recent[recent.length - 1]
@@ -671,8 +674,9 @@ function App() {
     try {
       const pageSize = 2000
       let offset = 0
+      let afterSequenceNo = -1
       while (offset < pointCount) {
-        const points = await loadGpsTrackPoints(track.id, offset, pageSize)
+        const points = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize)
         if (!points.length) throw new Error('GPS point page missing')
         let chunk = ''
         for (let index = 0; index < points.length; index += 1) {
@@ -687,6 +691,7 @@ function App() {
         }
         parts.push(chunk)
         offset += points.length
+        afterSequenceNo = points[points.length - 1].sequenceNo
       }
       parts.push(format === 'gpx' ? '</trkseg></trk></gpx>' : '</coordinates></LineString></Placemark></Document></kml>')
       const url = URL.createObjectURL(new Blob(parts, { type: 'application/xml;charset=utf-8' }))
