@@ -137,8 +137,13 @@ function App() {
     let active = true
     ;(async () => {
       const loaded = await loadAppData({ includeGpsTrackPoints: false })
+      const pendingMergeIds = new Set(loaded.gpsTracks.filter(isGpsMergePending).map(track => track.id))
       const recoveredTracks = await recoverInterruptedGpsMerges(loaded.gpsTracks)
-      const recoveredData = { ...loaded, gpsTracks: recoveredTracks }
+      const recoveredData = {
+        ...loaded,
+        gpsTracks: recoveredTracks,
+        gpsTrackPoints: loaded.gpsTrackPoints.filter(point => !pendingMergeIds.has(point.trackId)),
+      }
       const counts = await loadGpsTrackPointCounts()
       if (!active) return
       gpsPointCountsRef.current = counts
@@ -880,8 +885,13 @@ function App() {
       setNotice('正在驗證並保存備份資料，請勿關閉程式。')
       await saveAppData(candidate as AppData)
       const loadedRestored = await loadAppData({ includeGpsTrackPoints: false })
+      const pendingMergeIds = new Set(loadedRestored.gpsTracks.filter(isGpsMergePending).map(track => track.id))
       const restoredTracks = await recoverInterruptedGpsMerges(loadedRestored.gpsTracks)
-      const restored = { ...loadedRestored, gpsTracks: restoredTracks }
+      const restored = {
+        ...loadedRestored,
+        gpsTracks: restoredTracks,
+        gpsTrackPoints: loadedRestored.gpsTrackPoints.filter(point => !pendingMergeIds.has(point.trackId)),
+      }
       const restoredCounts = await loadGpsTrackPointCounts()
       await resetGpsPointAppendFailure()
       gpsPointCountsRef.current = restoredCounts
