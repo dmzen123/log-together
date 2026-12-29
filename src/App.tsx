@@ -506,7 +506,8 @@ function App() {
   }
   function goToProject(project: Project) {
     setSelectedProjectId(project.id)
-    setSelectedZoneId(project.zones[0]?.id ?? '')
+    const firstZone = [...project.zones].sort((a, b) => a.sortOrder - b.sortOrder)[0]
+    setSelectedZoneId(firstZone?.id ?? '')
     setPage('zones')
   }
   function openNewProject() {
