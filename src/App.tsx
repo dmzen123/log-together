@@ -283,7 +283,13 @@ function App() {
     const pathParts: string[] = []
     let first: { x: number; y: number } | null = null
     let last: { x: number; y: number } | null = null
-    const appendPathPoint = (index: number) => {
+    const sampledIndexes = Array.from(
+      { length: Math.ceil(selectedTrackPoints.length / stride) },
+      (_, index) => index * stride,
+    )
+    const finalIndex = selectedTrackPoints.length - 1
+    if (sampledIndexes[sampledIndexes.length - 1] !== finalIndex) sampledIndexes.push(finalIndex)
+    for (const index of sampledIndexes) {
       const projected = projectAtZoomZero(selectedTrackPoints[index])
       const point = {
         x: projected.x * scale - startTileX * 256,
@@ -293,11 +299,6 @@ function App() {
       last = point
       pathParts.push(`${pathParts.length ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
     }
-    for (let index = 0; index < selectedTrackPoints.length; index += stride) {
-      appendPathPoint(index)
-    }
-    const finalIndex = selectedTrackPoints.length - 1
-    if (finalIndex % stride !== 0) appendPathPoint(finalIndex)
     if (!first || !last) return null
     return {
       zoom,
