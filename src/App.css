@@ -123,3 +123,17 @@
 .attendance-filter-panel input{min-width:145px;padding:8px 9px;border:1px solid #dce5d9;border-radius:8px;background:#fff;color:#405343;font:inherit}
 .attendance-filter-panel>span{margin-left:auto;color:#778575;font-size:10px}
 @media(max-width:560px){.attendance-filter-panel{align-items:stretch;gap:9px}.attendance-filter-panel label{flex:1 1 42%}.attendance-filter-panel input{width:100%;min-width:0}.attendance-filter-panel>span{width:100%;margin-left:0}}
+
+
+/* Cross-project species observation history */
+.history-filter-panel{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:14px 0;padding:14px 15px;border:1px solid #e1e8de;border-radius:12px;background:#f7f9f5}
+.history-filter-panel label{display:grid;gap:5px;color:#687767;font-size:10px;min-width:145px;flex:1}
+.history-filter-panel .history-search-field{flex:2 1 240px}
+.history-filter-panel input,.history-filter-panel select{width:100%;min-width:0;padding:9px 10px;border:1px solid #dce5d9;border-radius:8px;background:#fff;color:#405343;font:inherit}
+.history-result-count{color:#60765f;font-size:12px;white-space:nowrap}
+.history-record-row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid #eff0e9}
+.history-record-row:last-child{border-bottom:0}
+.history-record-row .record-info{flex:1;min-width:0}
+.history-record-row .record-info small{overflow-wrap:anywhere;line-height:1.6}
+.history-record-row>.secondary-button{flex:none;white-space:nowrap}
+@media(max-width:650px){.history-filter-panel{align-items:stretch}.history-filter-panel label{min-width:calc(50% - 8px);flex:1 1 calc(50% - 8px)}.history-filter-panel .history-search-field{flex-basis:100%}.history-record-row{align-items:flex-start;flex-wrap:wrap}.history-record-row .record-info{flex:1 1 calc(100% - 48px)}.history-record-row>.secondary-button{margin-left:43px}}
