@@ -1126,6 +1126,14 @@ export async function loadAppData(): Promise<AppData> {
 export function saveAppData(data: AppData): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
+    const previous = lastPersistedNativeSnapshot
+    const gpsOnlyUnchanged = (activeAdapter === 'indexeddb' || activeAdapter === 'sqlite') &&
+      !!previous &&
+      canAppendGpsOnly(data, sourceReferences) &&
+      data.gpsTrackPoints.length === lastPersistedGpsPointCount &&
+      data.gpsTracks === previous.gpsTracks
+    if (gpsOnlyUnchanged) return
+
     if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
