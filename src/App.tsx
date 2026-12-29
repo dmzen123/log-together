@@ -91,6 +91,7 @@ function App() {
   const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
   const routeLine = selectedTrackPoints.length > 1 ? selectedTrackPoints.map((point, index) => {
     const lats = selectedTrackPoints.map(item => item.latitude)
+    const lons = selectedTrackPoints.map(item => item.longitude)
     const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons)
     const x = 8 + ((point.longitude - minLon) / (maxLon - minLon || 1)) * 84
     const y = 92 - ((point.latitude - minLat) / (maxLat - minLat || 1)) * 84
