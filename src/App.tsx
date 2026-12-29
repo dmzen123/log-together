@@ -18,7 +18,16 @@ const distanceMeters = (a: { latitude: number; longitude: number }, b: { latitud
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
   return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
 }
-const xmlEscape = (value: string) => value.replace(/[&<>\"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&apos;' })[char] ?? char)
+const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
+  switch (char) {
+    case '&': return '&amp;'
+    case '<': return '&lt;'
+    case '>': return '&gt;'
+    case '"': return '&quot;'
+    case "'": return '&apos;'
+    default: return char
+  }
+})
 
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
@@ -81,7 +90,7 @@ function App() {
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
   const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
   const routeLine = selectedTrackPoints.length > 1 ? selectedTrackPoints.map((point, index) => {
-    const lats = selectedTrackPoints.map(item => item.latitude), lons = selectedTrackPoints.map(item => item.longitude)
+    const lats = selectedTrackPoints.map(item => item.latitude)
     const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons)
     const x = 8 + ((point.longitude - minLon) / (maxLon - minLon || 1)) * 84
     const y = 92 - ((point.latitude - minLat) / (maxLat - minLat || 1)) * 84
