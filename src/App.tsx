@@ -623,7 +623,8 @@ function App() {
     const visibleTracks = data.gpsTracks
       .filter(track => track.status !== 'deleted' && !track.deletedAt)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    const visibleTrackNames = new Map(visibleTracks.map(track => [track.id, track.name]))
+    const visibleTrackNames = new Map<string, string>()
+    for (const track of visibleTracks) visibleTrackNames.set(track.id, track.name)
     const exportedTrackPoints = data.gpsTrackPoints.filter(point => visibleTrackNames.has(point.trackId))
     const exportedTrackPointCounts = new Map<string, number>()
     for (const point of exportedTrackPoints) {
