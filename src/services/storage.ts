@@ -33,6 +33,20 @@ export type SurveyRecord = {
   updatedAt: string
   deletedAt?: string
 }
+export type SpeciesCatalogEntry = {
+  id: string
+  commonName: string
+  scientificName: string
+  kingdom: string
+  phylum: string
+  className: string
+  orderName: string
+  family: string
+  genus: string
+  speciesName: string
+  isActive: boolean
+  updatedAt: string
+}
 export type RecordHistory = {
   id: string
   recordId: string
@@ -45,6 +59,7 @@ export type AppData = {
   projects: Project[]
   records: SurveyRecord[]
   recordHistory: RecordHistory[]
+  speciesCatalog: SpeciesCatalogEntry[]
   habitats: string[]
   behaviors: string[]
 }
@@ -118,6 +133,7 @@ const defaultData: AppData = {
   projects: [],
   records: [],
   recordHistory: [],
+  speciesCatalog: [],
   habitats: ['森林', '草生地', '農地', '水域', '建成環境', '其他'],
   behaviors: ['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'],
 }
@@ -141,6 +157,7 @@ function normalizeAppData(value: unknown): AppData {
     projects: parsed.projects,
     records,
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
+    speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
     behaviors: Array.isArray(parsed.behaviors) && parsed.behaviors.length ? parsed.behaviors : [...defaultData.behaviors],
   }
@@ -381,6 +398,7 @@ async function readNativeRelationalData(): Promise<AppData> {
     'observation_history',
     'habitat_options',
     'behavior_options',
+    'species_catalog',
   ]
   const tableRows = await nativeQuery(
     `SELECT COUNT(*) AS table_count FROM sqlite_master
@@ -399,7 +417,8 @@ async function readNativeRelationalData(): Promise<AppData> {
     (SELECT COUNT(*) FROM observations) AS observations_count,
     (SELECT COUNT(*) FROM observation_history) AS history_count,
     (SELECT COUNT(*) FROM habitat_options) AS habitats_count,
-    (SELECT COUNT(*) FROM behavior_options) AS behaviors_count`)
+    (SELECT COUNT(*) FROM behavior_options) AS behaviors_count,
+    (SELECT COUNT(*) FROM species_catalog) AS species_count`)
   if (!countRows[0] || Object.values(countRows[0]).some(value => typeof value !== 'number')) {
     throw new Error('Unable to verify normalized local data; saved data was not replaced')
   }
@@ -415,6 +434,7 @@ async function readNativeRelationalData(): Promise<AppData> {
   const historyRows = await nativeQuery('SELECT * FROM observation_history ORDER BY changed_at DESC, id')
   const habitatRows = await nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id')
   const behaviorRows = await nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id')
+  const speciesRows = await nativeQuery('SELECT * FROM species_catalog ORDER BY class_name, order_name, family, common_name')
 
   const zonesByProject = new Map<string, Zone[]>()
   for (const row of zoneRows) {
@@ -484,6 +504,20 @@ async function readNativeRelationalData(): Promise<AppData> {
     projects,
     records,
     recordHistory,
+    speciesCatalog: speciesRows.map(row => ({
+      id: asString(row.id),
+      commonName: asString(row.common_name),
+      scientificName: asString(row.scientific_name),
+      kingdom: asString(row.kingdom),
+      phylum: asString(row.phylum),
+      className: asString(row.class_name),
+      orderName: asString(row.order_name),
+      family: asString(row.family),
+      genus: asString(row.genus),
+      speciesName: asString(row.species_name),
+      isActive: asNumber(row.is_active, 1) === 1,
+      updatedAt: asString(row.updated_at),
+    })),
     habitats: habitatRows.map(row => asString(row.label)),
     behaviors: behaviorRows.map(row => asString(row.label)),
   })
@@ -507,6 +541,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
     await nativeRun("DELETE FROM users WHERE account_name LIKE 'local-member-%'")
     await nativeRun('DELETE FROM habitat_options')
     await nativeRun('DELETE FROM behavior_options')
+    await nativeRun('DELETE FROM species_catalog')
 
     await nativeRun(
       `INSERT OR IGNORE INTO users
@@ -616,6 +651,13 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           JSON.stringify(history.before),
           JSON.stringify(history.after),
         ],
+      )
+    }
+
+    for (const species of normalized.speciesCatalog) {
+      await nativeRun(
+        "INSERT INTO species_catalog (id, common_name, scientific_name, kingdom, phylum, class_name, order_name, family, genus, species_name, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [species.id, species.commonName, species.scientificName, species.kingdom, species.phylum, species.className, species.orderName, species.family, species.genus, species.speciesName, species.isActive ? 1 : 0, species.updatedAt || now],
       )
     }
 
