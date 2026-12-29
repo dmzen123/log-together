@@ -307,8 +307,8 @@ function App() {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
     let latestPoint: GpsTrackPoint | undefined
-    for (const savedPoint of data.gpsTrackPoints) {
-      if (savedPoint.trackId === trackId && (!latestPoint || savedPoint.sequenceNo > latestPoint.sequenceNo)) latestPoint = savedPoint
+    for (const savedPoint of gpsPointsByTrack.current.get(trackId) ?? []) {
+      if (!latestPoint || savedPoint.sequenceNo > latestPoint.sequenceNo) latestPoint = savedPoint
     }
     if (latestPoint) lastGpsPointByTrack.current.set(trackId, latestPoint)
     else lastGpsPointByTrack.current.delete(trackId)
@@ -325,6 +325,7 @@ function App() {
       speed: number | null
       bearing: number | null
     }) => {
+      if (cancelled) return
       if (!Number.isFinite(location.latitude) || !Number.isFinite(location.longitude) || !Number.isFinite(location.time)) return
       const point = {
         id: createId(), trackId, sequenceNo: 0, recordedAt: new Date(location.time).toISOString(),
