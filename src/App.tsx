@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone } from './services/storage'
+import { createEmptyAppData, createId, loadAppData, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack } from './services/storage'
 
 type Page = 'home' | 'projects' | 'zones' | 'records' | 'checkins' | 'tracks' | 'sync' | 'admin'
 const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
@@ -10,12 +10,22 @@ const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
 ]
 const todayISO = () => { const d = new Date(); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, '0'); const day = String(d.getDate()).padStart(2, '0'); return `${y}-${m}-${day}` }
 const nowTime = () => new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+const distanceMeters = (a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) => {
+  const radians = (value: number) => value * Math.PI / 180
+  const dLat = radians(b.latitude - a.latitude)
+  const dLon = radians(b.longitude - a.longitude)
+  const lat1 = radians(a.latitude), lat2 = radians(b.latitude)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
+}
+const xmlEscape = (value: string) => value.replace(/[&<>\"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&apos;' })[char] ?? char)
 
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
+  const [selectedTrackId, setSelectedTrackId] = useState('')
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -54,6 +64,28 @@ function App() {
     if (!dataReady || dataLoadFailed) return
     saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady, dataLoadFailed])
+
+  useEffect(() => {
+    if (!dataReady || !activeTrack) return
+    if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，軌跡暫停採集'); return }
+    const watchId = navigator.geolocation.watchPosition(position => {
+      const point = {
+        id: createId(), trackId: activeTrack.id, sequenceNo: 0, recordedAt: new Date(position.timestamp).toISOString(),
+        latitude: position.coords.latitude, longitude: position.coords.longitude,
+        altitudeM: position.coords.altitude, accuracyM: position.coords.accuracy,
+        speedMps: position.coords.speed, headingDegrees: position.coords.heading,
+      }
+      setData(prev => {
+        const current = prev.gpsTrackPoints.filter(item => item.trackId === activeTrack.id).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+        if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
+        const nextSequence = current ? current.sequenceNo + 1 : 0
+        return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
+      })
+    }, error => {
+      setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [dataReady, activeTrack?.id])
   const projects = data.projects
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
@@ -64,6 +96,17 @@ function App() {
   const pendingCount = 0
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
+  const activeTrack = data.gpsTracks.find(track => track.status === 'recording')
+  const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
+  const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
+  const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
+  const routeLine = selectedTrackPoints.length > 1 ? selectedTrackPoints.map((point, index) => {
+    const lats = selectedTrackPoints.map(item => item.latitude), lons = selectedTrackPoints.map(item => item.longitude)
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons)
+    const x = 8 + ((point.longitude - minLon) / (maxLon - minLon || 1)) * 84
+    const y = 92 - ((point.latitude - minLat) / (maxLat - minLat || 1)) * 84
+    return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
+  }).join(' ') : ''
   const knownSpecies = [...new Set([
     ...records.filter(r => !r.deletedAt).map(r => r.species),
     ...data.speciesCatalog.filter(item => item.isActive).flatMap(item => [item.commonName, item.scientificName].filter(Boolean)),
@@ -77,6 +120,59 @@ function App() {
     (!speciesFilters.orderName || item.orderName === speciesFilters.orderName) &&
     (!speciesFilters.family || item.family === speciesFilters.family),
   ).sort((a,b) => a.commonName.localeCompare(b.commonName, 'zh-TW'))
+
+  function startGpsTrack() {
+    if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，無法開始軌跡'); return }
+    if (activeTrack || resumableTrack) { setNotice('目前已有一條尚未完成的軌跡，請先繼續或結束它'); return }
+    const now = new Date().toISOString()
+    const track: GpsTrack = { id: createId(), name: '未命名軌跡', startedAt: now, endedAt: null, status: 'recording', createdAt: now, updatedAt: now }
+    setData(prev => ({ ...prev, gpsTracks: [track, ...prev.gpsTracks] }))
+    setSelectedTrackId(track.id)
+    setNotice('已開始 GPS 軌跡記錄；請保持 LOG TOGETHER 在前景，背景定位尚未啟用')
+  }
+  function pauseGpsTrack(track: GpsTrack) {
+    const now = new Date().toISOString()
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'paused', updatedAt: now } : item) }))
+    setNotice('軌跡已暫停，已記錄的座標會保留')
+  }
+  function resumeGpsTrack(track: GpsTrack) {
+    if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording', updatedAt: new Date().toISOString() } : item) }))
+    setSelectedTrackId(track.id)
+    setNotice('軌跡已繼續記錄')
+  }
+  function stopGpsTrack(track: GpsTrack) {
+    const name = window.prompt('請輸入這條 GPS 軌跡的名稱', track.name === '未命名軌跡' ? `軌跡 ${new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}` : track.name)
+    if (name === null) return
+    const now = new Date().toISOString()
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, name: name.trim() || '未命名軌跡', status: 'completed', endedAt: now, updatedAt: now } : item) }))
+    setSelectedTrackId(track.id)
+    setNotice('GPS 軌跡已停止並保存')
+  }
+  function renameGpsTrack(track: GpsTrack) {
+    const name = window.prompt('修改軌跡名稱', track.name)?.trim()
+    if (!name) return
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, name, updatedAt: new Date().toISOString() } : item) }))
+  }
+  function deleteGpsTrack(track: GpsTrack) {
+    if (!window.confirm(`確定刪除「${track.name}」？`)) return
+    const now = new Date().toISOString()
+    setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'deleted', deletedAt: now, updatedAt: now } : item) }))
+    if (selectedTrackId === track.id) setSelectedTrackId('')
+    setNotice('軌跡已刪除；本機保留刪除標記')
+  }
+  function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
+    const points = data.gpsTrackPoints.filter(point => point.trackId === track.id).sort((a, b) => a.sequenceNo - b.sequenceNo)
+    if (!points.length) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
+    const content = format === 'gpx'
+      ? `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="LOG TOGETHER" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xmlEscape(track.name)}</name><trkseg>${points.map(point => `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitudeM === null ? '' : `<ele>${point.altitudeM}</ele>`}<time>${point.recordedAt}</time></trkpt>`).join('')}</trkseg></trk></gpx>`
+      : `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xmlEscape(track.name)}</name><Placemark><LineString><tessellate>1</tessellate><coordinates>${points.map(point => `${point.longitude},${point.latitude}${point.altitudeM ?? 0}`).join(' ')}</coordinates></LineString></Placemark></Document></kml>`
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/xml;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url; link.download = `${track.name.replace(/[\\/:*?"<>|]/g, '_')}.${format}`; link.click()
+    URL.revokeObjectURL(url)
+    setNotice(`${format.toUpperCase()} 軌跡檔已產生`)
+  }
 
   async function recordAttendance() {
     if (checkinSubmitting) return
