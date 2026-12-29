@@ -205,11 +205,14 @@ function App() {
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
   // Track points are appended in sequence order and loaded from SQLite in that same order.
-  // Avoid sorting the full history on every GPS-driven render, and skip map work off the tracks page.
-  const selectedTrackPoints = page === 'tracks' && selectedTrack
-    ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id)
-    : []
-  const trackMap = (() => {
+  // Keep the selected-track lookup memoized and cap SVG vertices so long tracks do not
+  // create an unbounded path string. Original GPS points remain untouched for export.
+  const selectedTrackPoints = useMemo(() => (
+    page === 'tracks' && selectedTrack
+      ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id)
+      : []
+  ), [page, selectedTrack?.id, data.gpsTrackPoints])
+  const trackMap = useMemo(() => {
     if (page !== 'tracks' || !selectedTrackPoints.length) return null
     const projectAtZoomZero = (point: GpsTrackPoint) => {
       const latitude = Math.max(-85.05112878, Math.min(85.05112878, point.latitude))
@@ -219,11 +222,19 @@ function App() {
         y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256,
       }
     }
-    const basePoints = selectedTrackPoints.map(projectAtZoomZero)
-    const minX = Math.min(...basePoints.map(point => point.x))
-    const maxX = Math.max(...basePoints.map(point => point.x))
-    const minY = Math.min(...basePoints.map(point => point.y))
-    const maxY = Math.max(...basePoints.map(point => point.y))
+
+    let minX = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
+    for (const point of selectedTrackPoints) {
+      const projected = projectAtZoomZero(point)
+      minX = Math.min(minX, projected.x)
+      maxX = Math.max(maxX, projected.x)
+      minY = Math.min(minY, projected.y)
+      maxY = Math.max(maxY, projected.y)
+    }
+
     const span = Math.max(maxX - minX, maxY - minY)
     const zoom = Math.max(3, Math.min(17, Math.floor(Math.log2(700 / Math.max(span, 0.00001)))))
     const scale = 2 ** zoom
@@ -244,21 +255,32 @@ function App() {
         top: Math.floor(index / 3) * 256,
       }
     })
-    const path = basePoints.map((point, index) => {
-      const x = point.x * scale - startTileX * 256
-      const y = point.y * scale - startTileY * 256
-      return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
-    }).join(' ')
-    const first = basePoints[0]
-    const last = basePoints[basePoints.length - 1]
+
+    const maxPathVertices = 2500
+    const stride = Math.max(1, Math.ceil(selectedTrackPoints.length / maxPathVertices))
+    const pathParts: string[] = []
+    let first: { x: number; y: number } | null = null
+    let last: { x: number; y: number } | null = null
+    for (let index = 0; index < selectedTrackPoints.length; index += 1) {
+      if (index % stride !== 0 && index !== selectedTrackPoints.length - 1) continue
+      const projected = projectAtZoomZero(selectedTrackPoints[index])
+      const point = {
+        x: projected.x * scale - startTileX * 256,
+        y: projected.y * scale - startTileY * 256,
+      }
+      if (!first) first = point
+      last = point
+      pathParts.push(`${pathParts.length ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
+    }
+    if (!first || !last) return null
     return {
       zoom,
       tiles,
-      path,
-      start: { x: first.x * scale - startTileX * 256, y: first.y * scale - startTileY * 256 },
-      end: { x: last.x * scale - startTileX * 256, y: last.y * scale - startTileY * 256 },
+      path: pathParts.join(' '),
+      start: first,
+      end: last,
     }
-  })()
+  }, [page, selectedTrackPoints])
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     const trackId = activeTrackId
