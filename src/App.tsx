@@ -408,7 +408,6 @@ function App() {
 
   async function importLocalBackup(file?: File) {
     if (!file) return
-    if (!window.confirm('還原備份會以備份檔內容取代這台裝置目前的所有本機資料，包含案件、紀錄、照片、打卡及 GPS 軌跡。確定要繼續嗎？')) return
     try {
       const parsed: unknown = JSON.parse(await file.text())
       if (!parsed || typeof parsed !== 'object') throw new Error('invalid')
@@ -417,15 +416,41 @@ function App() {
       const candidate = envelope.appData as Partial<AppData>
       const arrayFields: (keyof AppData)[] = ['projects', 'records', 'photos', 'recordHistory', 'attendanceEvents', 'gpsTracks', 'gpsTrackPoints', 'speciesCatalog', 'habitats', 'behaviors']
       if (candidate.version !== 3 || arrayFields.some(key => !Array.isArray(candidate[key]))) throw new Error('invalid')
-      if (!candidate.projects?.every(item => item && typeof item.id === 'string' && typeof item.name === 'string')) throw new Error('invalid')
-      if (!candidate.records?.every(item => item && typeof item.id === 'string' && typeof item.projectId === 'string' && typeof item.zoneId === 'string' && typeof item.species === 'string')) throw new Error('invalid')
-      if (!candidate.photos?.every(item => item && typeof item.id === 'string' && typeof item.observationId === 'string' && typeof item.localUri === 'string')) throw new Error('invalid')
-      setData(candidate as AppData)
+
+      const projects = candidate.projects!
+      const records = candidate.records!
+      const photos = candidate.photos!
+      const histories = candidate.recordHistory!
+      const attendance = candidate.attendanceEvents!
+      const tracks = candidate.gpsTracks!
+      const points = candidate.gpsTrackPoints!
+      const species = candidate.speciesCatalog!
+      const uniqueIds = (items: { id: string }[]) => items.every(item => !!item && typeof item.id === 'string' && item.id.trim()) && new Set(items.map(item => item.id)).size === items.length
+      if (!uniqueIds(projects) || !uniqueIds(records) || !uniqueIds(photos) || !uniqueIds(histories) || !uniqueIds(attendance) || !uniqueIds(tracks) || !uniqueIds(points) || !uniqueIds(species)) throw new Error('invalid')
+      if (!projects.every(project => typeof project.name === 'string' && Array.isArray(project.zones) && Array.isArray(project.members) && uniqueIds(project.zones))) throw new Error('invalid')
+      const projectIds = new Set(projects.map(project => project.id))
+      const zoneIds = new Set(projects.flatMap(project => project.zones.map(zone => zone.id)))
+      const recordIds = new Set(records.map(record => record.id))
+      const trackIds = new Set(tracks.map(track => track.id))
+      if (!records.every(record => projectIds.has(record.projectId) && zoneIds.has(record.zoneId) && typeof record.species === 'string' && Number.isInteger(record.count) && record.count > 0 && typeof record.surveyDate === 'string' && typeof record.surveyTime === 'string')) throw new Error('invalid')
+      if (!photos.every(photo => recordIds.has(photo.observationId) && typeof photo.localUri === 'string' && typeof photo.mimeType === 'string')) throw new Error('invalid')
+      if (!histories.every(history => recordIds.has(history.recordId) && typeof history.changedAt === 'string' && history.before && history.after)) throw new Error('invalid')
+      if (!attendance.every(event => (event.eventType === 'clock_in' || event.eventType === 'clock_out') && typeof event.recordedAt === 'string' && Number.isFinite(new Date(event.recordedAt).getTime()))) throw new Error('invalid')
+      if (!tracks.every(track => typeof track.name === 'string' && typeof track.startedAt === 'string' && Number.isFinite(new Date(track.startedAt).getTime()) && ['recording', 'paused', 'completed', 'deleted'].includes(track.status))) throw new Error('invalid')
+      if (!points.every(point => trackIds.has(point.trackId) && Number.isInteger(point.sequenceNo) && Number.isFinite(point.latitude) && Number.isFinite(point.longitude) && typeof point.recordedAt === 'string' && Number.isFinite(new Date(point.recordedAt).getTime()))) throw new Error('invalid')
+      if (!species.every(item => typeof item.commonName === 'string' && typeof item.scientificName === 'string')) throw new Error('invalid')
+      if (!candidate.habitats!.every(item => typeof item === 'string') || !candidate.behaviors!.every(item => typeof item === 'string')) throw new Error('invalid')
+
+      if (!window.confirm('備份檔格式與資料關聯檢查通過。還原會取代這台裝置目前的所有本機資料，包含案件、紀錄、照片、打卡及 GPS 軌跡。建議先匯出目前資料備份。確定要繼續嗎？')) return
+      setNotice('正在驗證並保存備份資料，請勿關閉程式。')
+      await saveAppData(candidate as AppData)
+      const restored = await loadAppData()
+      setData(restored)
       setDataLoadFailed(false)
       setDataReady(true)
-      setNotice('備份資料已載入，正在保存到本機。請勿關閉程式，直到保存完成。')
+      setNotice('備份還原完成，資料已保存到本機')
     } catch {
-      setNotice('備份檔無法讀取或格式不相容；目前資料沒有變更')
+      setNotice('備份檔無法讀取、資料關聯錯誤或保存失敗；原有畫面資料未被取代，請檢查備份檔')
     }
   }
 
