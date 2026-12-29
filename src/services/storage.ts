@@ -1125,7 +1125,7 @@ export async function loadAppData(): Promise<AppData> {
 
 export function saveAppData(data: AppData): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
-  const write = appDataSaveQueue.then(async () => {
+  const performWrite = async () => {
     if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
@@ -1200,9 +1200,27 @@ export function saveAppData(data: AppData): Promise<void> {
     }
     setPersistedGpsPointBaseline(data, snapshot.gpsTrackPoints.length)
     lastPersistedNonGpsReferences = sourceReferences
+  }
+  // Retry transient storage/SQLite failures while keeping this write in the
+  // serialized queue. Baselines advance only after a committed transaction,
+  // so retries naturally pick up the same uncommitted GPS point range.
+  const write = appDataSaveQueue.then(async () => {
+    let lastError: unknown
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await performWrite()
+        return
+      } catch (error) {
+        lastError = error
+        if (attempt < 2) {
+          await new Promise<void>(resolve => setTimeout(resolve, 300 * (2 ** attempt)))
+        }
+      }
+    }
+    throw lastError
   })
-  // Keep later saves running even if one earlier write failed; return the
-  // individual failure to its caller so the UI can still report it.
+  // A failed write does not block later writes; the caller receives the
+  // final failure after the automatic retries have been exhausted.
   appDataSaveQueue = write.catch(() => undefined)
   return write
 }
