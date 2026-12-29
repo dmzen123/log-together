@@ -163,3 +163,8 @@
 .backup-import-label{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .backup-import-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .backup-warning{margin:16px 0 0;color:#8a5b32;font-size:13px;line-height:1.6}
+
+
+/* Project archive navigation */
+.page-heading-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media(max-width:640px){.page-heading-actions{width:100%}.page-heading-actions button{flex:1}}
