@@ -44,6 +44,28 @@ export type AttendanceEvent = {
   accuracyM: number | null
   syncStatus: 'pending' | 'synced' | 'failed'
 }
+export type GpsTrack = {
+  id: string
+  name: string
+  startedAt: string
+  endedAt: string | null
+  status: 'recording' | 'paused' | 'completed' | 'deleted'
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string
+}
+export type GpsTrackPoint = {
+  id: string
+  trackId: string
+  sequenceNo: number
+  recordedAt: string
+  latitude: number
+  longitude: number
+  altitudeM: number | null
+  accuracyM: number | null
+  speedMps: number | null
+  headingDegrees: number | null
+}
 export type SpeciesCatalogEntry = {
   id: string
   commonName: string
@@ -71,6 +93,8 @@ export type AppData = {
   records: SurveyRecord[]
   recordHistory: RecordHistory[]
   attendanceEvents: AttendanceEvent[]
+  gpsTracks: GpsTrack[]
+  gpsTrackPoints: GpsTrackPoint[]
   speciesCatalog: SpeciesCatalogEntry[]
   habitats: string[]
   behaviors: string[]
@@ -146,6 +170,8 @@ const defaultData: AppData = {
   records: [],
   recordHistory: [],
   attendanceEvents: [],
+  gpsTracks: [],
+  gpsTrackPoints: [],
   speciesCatalog: [],
   habitats: ['森林', '草生地', '農地', '水域', '建成環境', '其他'],
   behaviors: ['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'],
@@ -171,6 +197,8 @@ function normalizeAppData(value: unknown): AppData {
     records,
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
+    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks : [],
+    gpsTrackPoints: Array.isArray(parsed.gpsTrackPoints) ? parsed.gpsTrackPoints : [],
     speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
     behaviors: Array.isArray(parsed.behaviors) && parsed.behaviors.length ? parsed.behaviors : [...defaultData.behaviors],
@@ -414,6 +442,8 @@ async function readNativeRelationalData(): Promise<AppData> {
     'behavior_options',
     'species_catalog',
     'attendance_events',
+    'gps_tracks',
+    'gps_track_points',
   ]
   const tableRows = await nativeQuery(
     `SELECT COUNT(*) AS table_count FROM sqlite_master
@@ -434,7 +464,9 @@ async function readNativeRelationalData(): Promise<AppData> {
     (SELECT COUNT(*) FROM habitat_options) AS habitats_count,
     (SELECT COUNT(*) FROM behavior_options) AS behaviors_count,
     (SELECT COUNT(*) FROM species_catalog) AS species_count,
-    (SELECT COUNT(*) FROM attendance_events) AS attendance_count`)
+    (SELECT COUNT(*) FROM attendance_events) AS attendance_count,
+    (SELECT COUNT(*) FROM gps_tracks) AS tracks_count,
+    (SELECT COUNT(*) FROM gps_track_points) AS track_points_count`)
   if (!countRows[0] || Object.values(countRows[0]).some(value => typeof value !== 'number')) {
     throw new Error('Unable to verify normalized local data; saved data was not replaced')
   }
@@ -452,6 +484,8 @@ async function readNativeRelationalData(): Promise<AppData> {
   const behaviorRows = await nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id')
   const speciesRows = await nativeQuery('SELECT * FROM species_catalog ORDER BY class_name, order_name, family, common_name')
   const attendanceRows = await nativeQuery("SELECT * FROM attendance_events WHERE user_id = 'local-user' ORDER BY recorded_at DESC, id DESC")
+  const trackRows = await nativeQuery("SELECT * FROM gps_tracks WHERE creator_user_id = 'local-user' ORDER BY started_at DESC, id DESC")
+  const trackPointRows = await nativeQuery('SELECT * FROM gps_track_points ORDER BY track_id, sequence_no')
 
   const zonesByProject = new Map<string, Zone[]>()
   for (const row of zoneRows) {
@@ -532,6 +566,21 @@ async function readNativeRelationalData(): Promise<AppData> {
       accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
       syncStatus: row.sync_status === 'synced' || row.sync_status === 'failed' ? row.sync_status : 'pending',
     })),
+    gpsTracks: trackRows.map(row => ({
+      id: asString(row.id), name: asString(row.name), startedAt: asString(row.started_at),
+      endedAt: typeof row.ended_at === 'string' ? row.ended_at : null,
+      status: row.status === 'paused' || row.status === 'completed' || row.status === 'deleted' ? row.status : 'recording',
+      createdAt: asString(row.created_at), updatedAt: asString(row.updated_at),
+      ...(typeof row.deleted_at === 'string' ? { deletedAt: row.deleted_at } : {}),
+    })),
+    gpsTrackPoints: trackPointRows.map(row => ({
+      id: asString(row.id), trackId: asString(row.track_id), sequenceNo: asNumber(row.sequence_no),
+      recordedAt: asString(row.recorded_at), latitude: asNumber(row.latitude), longitude: asNumber(row.longitude),
+      altitudeM: typeof row.altitude_m === 'number' ? row.altitude_m : null,
+      accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
+      speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
+      headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
+    })),
     speciesCatalog: speciesRows.map(row => ({
       id: asString(row.id),
       commonName: asString(row.common_name),
@@ -562,6 +611,8 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
   try {
     await nativeRun('DELETE FROM attendance_events WHERE user_id = \'local-user\'')
+    await nativeRun('DELETE FROM gps_track_points')
+    await nativeRun('DELETE FROM gps_tracks')
     await nativeRun('DELETE FROM observation_history')
     await nativeRun('DELETE FROM observations')
     await nativeRun('DELETE FROM zones')
@@ -633,6 +684,23 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
         )
       }
 
+    }
+
+    for (const track of normalized.gpsTracks) {
+      await nativeRun(
+        `INSERT INTO gps_tracks
+         (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
+         VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+        [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
+      )
+    }
+    for (const point of normalized.gpsTrackPoints) {
+      await nativeRun(
+        `INSERT INTO gps_track_points
+         (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
+        [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
+      )
     }
 
     for (const event of normalized.attendanceEvents) {
