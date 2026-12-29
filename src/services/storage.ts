@@ -35,6 +35,15 @@ export type SurveyRecord = {
   updatedAt: string
   deletedAt?: string
 }
+export type AttendanceEvent = {
+  id: string
+  eventType: 'clock_in' | 'clock_out'
+  recordedAt: string
+  latitude: number | null
+  longitude: number | null
+  accuracyM: number | null
+  syncStatus: 'pending' | 'synced' | 'failed'
+}
 export type SpeciesCatalogEntry = {
   id: string
   commonName: string
@@ -61,6 +70,7 @@ export type AppData = {
   projects: Project[]
   records: SurveyRecord[]
   recordHistory: RecordHistory[]
+  attendanceEvents: AttendanceEvent[]
   speciesCatalog: SpeciesCatalogEntry[]
   habitats: string[]
   behaviors: string[]
@@ -135,6 +145,7 @@ const defaultData: AppData = {
   projects: [],
   records: [],
   recordHistory: [],
+  attendanceEvents: [],
   speciesCatalog: [],
   habitats: ['森林', '草生地', '農地', '水域', '建成環境', '其他'],
   behaviors: ['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'],
@@ -159,6 +170,7 @@ function normalizeAppData(value: unknown): AppData {
     projects: parsed.projects,
     records,
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
+    attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
     speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
     behaviors: Array.isArray(parsed.behaviors) && parsed.behaviors.length ? parsed.behaviors : [...defaultData.behaviors],
@@ -437,6 +449,7 @@ async function readNativeRelationalData(): Promise<AppData> {
   const habitatRows = await nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id')
   const behaviorRows = await nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id')
   const speciesRows = await nativeQuery('SELECT * FROM species_catalog ORDER BY class_name, order_name, family, common_name')
+  const attendanceRows = await nativeQuery("SELECT * FROM attendance_events WHERE user_id = 'local-user' ORDER BY recorded_at DESC, id DESC")
 
   const zonesByProject = new Map<string, Zone[]>()
   for (const row of zoneRows) {
@@ -508,6 +521,15 @@ async function readNativeRelationalData(): Promise<AppData> {
     projects,
     records,
     recordHistory,
+    attendanceEvents: attendanceRows.map(row => ({
+      id: asString(row.id),
+      eventType: row.event_type === 'clock_out' ? 'clock_out' : 'clock_in',
+      recordedAt: asString(row.recorded_at),
+      latitude: typeof row.latitude === 'number' ? row.latitude : null,
+      longitude: typeof row.longitude === 'number' ? row.longitude : null,
+      accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
+      syncStatus: row.sync_status === 'synced' || row.sync_status === 'failed' ? row.sync_status : 'pending',
+    })),
     speciesCatalog: speciesRows.map(row => ({
       id: asString(row.id),
       commonName: asString(row.common_name),
@@ -537,6 +559,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
   const now = new Date().toISOString()
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
   try {
+    await nativeRun('DELETE FROM attendance_events WHERE user_id = \'local-user\'')
     await nativeRun('DELETE FROM observation_history')
     await nativeRun('DELETE FROM observations')
     await nativeRun('DELETE FROM zones')
@@ -608,6 +631,15 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
         )
       }
 
+    }
+
+    for (const event of normalized.attendanceEvents) {
+      await nativeRun(
+        `INSERT INTO attendance_events
+         (id, user_id, event_type, recorded_at, latitude, longitude, accuracy_m, created_at, sync_status)
+         VALUES (?, 'local-user', ?, ?, ?, ?, ?, ?, ?)`,
+        [event.id, event.eventType, event.recordedAt, event.latitude, event.longitude, event.accuracyM, event.recordedAt, event.syncStatus],
+      )
     }
 
     for (const species of normalized.speciesCatalog) {
