@@ -9,6 +9,24 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
 
 type Page = 'home' | 'projects' | 'zones' | 'records' | 'history' | 'checkins' | 'tracks' | 'sync' | 'admin'
+type GpsProjectedBounds = { minX: number; maxX: number; minY: number; maxY: number }
+const projectGpsPointAtZoomZero = (point: GpsTrackPoint) => {
+  const latitude = Math.max(-85.05112878, Math.min(85.05112878, point.latitude))
+  const sin = Math.sin(latitude * Math.PI / 180)
+  return {
+    x: (point.longitude + 180) / 360 * 256,
+    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256,
+  }
+}
+const extendGpsBounds = (bounds: GpsProjectedBounds | undefined, point: GpsTrackPoint): GpsProjectedBounds => {
+  const projected = projectGpsPointAtZoomZero(point)
+  return bounds ? {
+    minX: Math.min(bounds.minX, projected.x),
+    maxX: Math.max(bounds.maxX, projected.x),
+    minY: Math.min(bounds.minY, projected.y),
+    maxY: Math.max(bounds.maxY, projected.y),
+  } : { minX: projected.x, maxX: projected.x, minY: projected.y, maxY: projected.y }
+}
 const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
   { id: 'home', label: '首頁', icon: '⌂' }, { id: 'projects', label: '我的案件', icon: '▤' },
   { id: 'history', label: '物種歷史', icon: '⌕' }, { id: 'checkins', label: '打卡紀錄', icon: '◷' }, { id: 'tracks', label: 'GPS 軌跡', icon: '⌁' },
@@ -71,6 +89,7 @@ function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const gpsPointsByTrack = useRef(new Map<string, GpsTrackPoint[]>())
+  const gpsBoundsByTrack = useRef(new Map<string, GpsProjectedBounds>())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
@@ -113,15 +132,18 @@ function App() {
       if (!active) return
       const latestPoints = new Map<string, GpsTrackPoint>()
       const pointsByTrack = new Map<string, GpsTrackPoint[]>()
+      const boundsByTrack = new Map<string, GpsProjectedBounds>()
       for (const point of loaded.gpsTrackPoints) {
         const trackPoints = pointsByTrack.get(point.trackId) ?? []
         trackPoints.push(point)
         pointsByTrack.set(point.trackId, trackPoints)
+        boundsByTrack.set(point.trackId, extendGpsBounds(boundsByTrack.get(point.trackId), point))
         const previous = latestPoints.get(point.trackId)
         if (!previous || point.sequenceNo > previous.sequenceNo) latestPoints.set(point.trackId, point)
       }
       lastGpsPointByTrack.current = latestPoints
       gpsPointsByTrack.current = pointsByTrack
+      gpsBoundsByTrack.current = boundsByTrack
       setData(loaded)
       setDataReady(true)
     }).catch(() => {
@@ -236,27 +258,9 @@ function App() {
   ), [page, selectedTrack?.id, data.gpsTrackPoints])
   const trackMap = useMemo(() => {
     if (page !== 'tracks' || !selectedTrackPoints.length) return null
-    const projectAtZoomZero = (point: GpsTrackPoint) => {
-      const latitude = Math.max(-85.05112878, Math.min(85.05112878, point.latitude))
-      const sin = Math.sin(latitude * Math.PI / 180)
-      return {
-        x: (point.longitude + 180) / 360 * 256,
-        y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256,
-      }
-    }
-
-    let minX = Number.POSITIVE_INFINITY
-    let maxX = Number.NEGATIVE_INFINITY
-    let minY = Number.POSITIVE_INFINITY
-    let maxY = Number.NEGATIVE_INFINITY
-    for (const point of selectedTrackPoints) {
-      const projected = projectAtZoomZero(point)
-      minX = Math.min(minX, projected.x)
-      maxX = Math.max(maxX, projected.x)
-      minY = Math.min(minY, projected.y)
-      maxY = Math.max(maxY, projected.y)
-    }
-
+    const bounds = selectedTrack ? gpsBoundsByTrack.current.get(selectedTrack.id) : undefined
+    if (!bounds) return null
+    const { minX, maxX, minY, maxY } = bounds
     const span = Math.max(maxX - minX, maxY - minY)
     const zoom = Math.max(3, Math.min(17, Math.floor(Math.log2(700 / Math.max(span, 0.00001)))))
     const scale = 2 ** zoom
@@ -290,7 +294,7 @@ function App() {
     const finalIndex = selectedTrackPoints.length - 1
     if (sampledIndexes[sampledIndexes.length - 1] !== finalIndex) sampledIndexes.push(finalIndex)
     for (const index of sampledIndexes) {
-      const projected = projectAtZoomZero(selectedTrackPoints[index])
+      const projected = projectGpsPointAtZoomZero(selectedTrackPoints[index])
       const point = {
         x: projected.x * scale - startTileX * 256,
         y: projected.y * scale - startTileY * 256,
@@ -345,6 +349,7 @@ function App() {
       const trackPoints = gpsPointsByTrack.current.get(trackId) ?? []
       trackPoints.push(nextPoint)
       gpsPointsByTrack.current.set(trackId, trackPoints)
+      gpsBoundsByTrack.current.set(trackId, extendGpsBounds(gpsBoundsByTrack.current.get(trackId), nextPoint))
       setData(prev => {
         if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
         return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, nextPoint] }
@@ -519,6 +524,9 @@ function App() {
     const mergedTrackPoints = gpsPointsByTrack.current.get(mergedId) ?? []
     mergedTrackPoints.push(...mergedPoints)
     gpsPointsByTrack.current.set(mergedId, mergedTrackPoints)
+    let mergedBounds: GpsProjectedBounds | undefined
+    for (const point of mergedPoints) mergedBounds = extendGpsBounds(mergedBounds, point)
+    if (mergedBounds) gpsBoundsByTrack.current.set(mergedId, mergedBounds)
     setData(prev => ({
       ...prev,
       gpsTracks: [mergedTrack, ...prev.gpsTracks],
@@ -601,14 +609,17 @@ function App() {
       const restored = await loadAppData()
       const restoredPointsByTrack = new Map<string, GpsTrackPoint[]>()
       const restoredLatestPoints = new Map<string, GpsTrackPoint>()
+      const restoredBoundsByTrack = new Map<string, GpsProjectedBounds>()
       for (const point of restored.gpsTrackPoints) {
         const trackPoints = restoredPointsByTrack.get(point.trackId) ?? []
         trackPoints.push(point)
         restoredPointsByTrack.set(point.trackId, trackPoints)
+        restoredBoundsByTrack.set(point.trackId, extendGpsBounds(restoredBoundsByTrack.get(point.trackId), point))
         const previous = restoredLatestPoints.get(point.trackId)
         if (!previous || point.sequenceNo > previous.sequenceNo) restoredLatestPoints.set(point.trackId, point)
       }
       gpsPointsByTrack.current = restoredPointsByTrack
+      gpsBoundsByTrack.current = restoredBoundsByTrack
       lastGpsPointByTrack.current = restoredLatestPoints
       setData(restored)
       setDataLoadFailed(false)
