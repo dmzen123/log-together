@@ -319,6 +319,9 @@ async function readFromIndexedDB(): Promise<AppData | null> {
         gpsTrackPoints = Array.isArray(pointsRequest.result) ? pointsRequest.result as GpsTrackPoint[] : []
       }
       transaction.oncomplete = () => {
+        gpsTrackPoints.sort((a, b) =>
+          a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo,
+        )
         resolve(workspace ? normalizeAppData({ ...(workspace as AppData), gpsTrackPoints }) : null)
       }
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to read local data'))
