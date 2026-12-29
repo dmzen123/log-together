@@ -963,16 +963,14 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
  * app_state remains a recovery snapshot until all future UI features use
  * table-level repositories and the migration path is proven on real devices.
  */
-async function writeNativeRelationalData(data: AppData, preserveGpsTables = false): Promise<void> {
+async function writeNativeRelationalData(data: AppData, preserveGpsTables = false, preserveGpsPoints = preserveGpsTables): Promise<void> {
   const normalized = normalizeAppData(data)
   const now = new Date().toISOString()
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
   try {
     await nativeRun('DELETE FROM attendance_events WHERE user_id = \'local-user\'')
-    if (!preserveGpsTables) {
-      await nativeRun('DELETE FROM gps_track_points')
-      await nativeRun('DELETE FROM gps_tracks')
-    }
+    if (!preserveGpsPoints) await nativeRun('DELETE FROM gps_track_points')
+    if (!preserveGpsTables && !preserveGpsPoints) await nativeRun('DELETE FROM gps_tracks')
     await nativeRun('DELETE FROM observation_history')
     await nativeRun('DELETE FROM observations')
     await nativeRun('DELETE FROM zones')
@@ -1052,17 +1050,22 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
         await nativeRun(
           `INSERT INTO gps_tracks
            (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
-           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name, started_at = excluded.started_at, ended_at = excluded.ended_at,
+             status = excluded.status, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
           [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
         )
       }
-      for (const point of normalized.gpsTrackPoints) {
-        await nativeRun(
-          `INSERT INTO gps_track_points
-           (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
-          [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
-        )
+      if (!preserveGpsPoints) {
+        for (const point of normalized.gpsTrackPoints) {
+          await nativeRun(
+            `INSERT INTO gps_track_points
+             (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
+            [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
+          )
+        }
       }
     }
 
@@ -1332,7 +1335,7 @@ export async function loadAppData(options: { includeGpsTrackPoints?: boolean } =
   return initial
 }
 
-export function saveAppData(data: AppData): Promise<void> {
+export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean } = {}): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
     const baselineSnapshot = lastPersistedNativeSnapshot
@@ -1380,21 +1383,22 @@ export function saveAppData(data: AppData): Promise<void> {
 
     // Full normalization and cloning remain for non-GPS edits, imports,
     // restores, and browser storage. Keep this work off the frequent GPS path.
-    const snapshot = structuredClone(normalizeAppData(data))
+    const preserveGpsPoints = options.preserveGpsPoints === true && activeAdapter !== 'localstorage'
+    const snapshot = structuredClone(normalizeAppData(preserveGpsPoints ? { ...data, gpsTrackPoints: [] } : data))
     if (activeAdapter === 'sqlite') {
       const previous = lastPersistedNativeSnapshot
-      const preserveGpsTables = !!previous &&
+      const preserveGpsTables = !!previous && !preserveGpsPoints &&
         data.gpsTracks === previous.gpsTracks &&
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
-      await writeNativeRelationalData(snapshot, preserveGpsTables)
+      await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
         gpsTracks: data.gpsTracks,
-        gpsTrackPoints: data.gpsTrackPoints,
+        gpsTrackPoints: preserveGpsPoints ? [] : data.gpsTrackPoints,
       }
-      setPersistedGpsPointBaseline(data, snapshot.gpsTrackPoints.length)
+      setPersistedGpsPointBaseline(preserveGpsPoints ? snapshot : data, snapshot.gpsTrackPoints.length)
       lastPersistedNonGpsReferences = sourceReferences
       return
     }
@@ -1407,17 +1411,17 @@ export function saveAppData(data: AppData): Promise<void> {
     // If IndexedDB fails after initialization, surface the error rather than
     // silently writing to a second store that may be stale on the next launch.
     const previous = lastPersistedNativeSnapshot
-    const preserveGpsPoints = !!previous &&
+    const preserveExistingGpsPoints = preserveGpsPoints || (!!previous &&
       data.gpsTracks === previous.gpsTracks &&
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
-      data.gpsTrackPoints.length === lastPersistedGpsPointCount
-    await writeToIndexedDB(snapshot, preserveGpsPoints)
+      data.gpsTrackPoints.length === lastPersistedGpsPointCount)
+    await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
-      gpsTrackPoints: data.gpsTrackPoints,
+      gpsTrackPoints: preserveExistingGpsPoints ? [] : data.gpsTrackPoints,
     }
-    setPersistedGpsPointBaseline(data, snapshot.gpsTrackPoints.length)
+    setPersistedGpsPointBaseline(preserveExistingGpsPoints ? snapshot : data, snapshot.gpsTrackPoints.length)
     lastPersistedNonGpsReferences = sourceReferences
   }
   // Retry transient storage/SQLite failures while keeping this write in the
