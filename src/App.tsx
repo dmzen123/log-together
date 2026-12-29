@@ -27,7 +27,7 @@ function App() {
   const [zoneName, setZoneName] = useState('')
   const [recordForm, setRecordForm] = useState(false)
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null)
-  const [recordDraft, setRecordDraft] = useState({ species: '', count: '1', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
+  const [recordDraft, setRecordDraft] = useState({ species: '', count: '1', latitude: null as number | null, longitude: null as number | null, gpsAccuracyM: null as number | null, surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
 
   useEffect(() => {
     let active = true
@@ -125,13 +125,25 @@ function App() {
   }
   function openNewRecord() {
     setEditingRecordId(null)
-    setRecordDraft({ species: '', count: '1', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
+    setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
     setRecordForm(true)
   }
   function editRecord(record: SurveyRecord) {
     setEditingRecordId(record.id)
-    setRecordDraft({ species: record.species, count: String(record.count), surveyDate: record.surveyDate, surveyTime: record.surveyTime, habitat: record.habitat, behavior: record.behavior, notes: record.notes })
+    setRecordDraft({ species: record.species, count: String(record.count), latitude: record.latitude ?? null, longitude: record.longitude ?? null, gpsAccuracyM: record.gpsAccuracyM ?? null, surveyDate: record.surveyDate, surveyTime: record.surveyTime, habitat: record.habitat, behavior: record.behavior, notes: record.notes })
     setRecordForm(true)
+  }
+  function captureRecordGPS() {
+    if (!navigator.geolocation) { setNotice('目前瀏覽器不支援 GPS 定位'); return }
+    setNotice('正在取得目前位置…')
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        setRecordDraft(prev => ({ ...prev, latitude: position.coords.latitude, longitude: position.coords.longitude, gpsAccuracyM: position.coords.accuracy }))
+        setNotice('GPS 座標已取得')
+      },
+      error => setNotice(error.code === error.PERMISSION_DENIED ? '定位權限遭拒，仍可不含 GPS 保存紀錄' : '目前無法取得 GPS，仍可不含座標保存紀錄'),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    )
   }
   function saveRecord() {
     if (!selectedProject || !selectedZone) { setNotice('請先選擇案件及分區'); return }
@@ -152,7 +164,7 @@ function App() {
       setData(prev => ({ ...prev, records: [record, ...prev.records] }))
       setNotice('調查紀錄已保存到此瀏覽器')
       // 新增紀錄後留在同一個分區，準備輸入下一筆；日期與時間重新讀取。
-        setRecordDraft({ species: '', count: '1', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
+        setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
     }
   }
   function finishRecordEntry() { setRecordForm(false) }
@@ -227,7 +239,7 @@ function App() {
           {selectedProject ? <><div className="section-heading"><div><h2>調查分區</h2><p>分區依照設定順序排列。</p></div><button className="primary-button" onClick={() => setZoneForm(true)}>＋ 新增分區</button></div>{zoneForm && <div className="form-panel"><h3>新增分區</h3><label>分區名稱<input value={zoneName} onChange={e => setZoneName(e.target.value)} placeholder="例如：大雪山基地"/></label><div className="form-actions"><button className="secondary-button" onClick={() => setZoneForm(false)}>取消</button><button className="primary-button" onClick={addZone}>保存分區</button></div></div>}<div className="project-list">{[...selectedProject.zones].sort((a,b) => a.sortOrder-b.sortOrder).map((z, i) => <div className="project-row" key={z.id}><div className="project-symbol">⌖</div><div className="project-info"><h3>{z.name}</h3><p>{records.filter(r => r.zoneId === z.id).length} 筆調查紀錄</p></div><div className="row-actions"><button className="outline-button" onClick={() => { setSelectedZoneId(z.id); setPage('records') }}>進入分區 →</button><button className="secondary-button" onClick={() => moveZone(z.id, -1)} disabled={i === 0}>上移</button><button className="secondary-button" onClick={() => moveZone(z.id, 1)} disabled={i === selectedProject.zones.length - 1}>下移</button><button className="secondary-button" onClick={() => renameZone(z)}>改名</button><button className="secondary-button" onClick={() => deleteZone(z)}>刪除</button></div></div>)}</div></> : <div className="empty-panel"><p>請先從我的案件選擇案件。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
         {page === 'records' && <><div className="page-heading"><div><div className="eyebrow">OBSERVATION RECORDS</div><h1>調查紀錄</h1><p>{selectedProject?.name ?? '尚未選擇案件'} ／ {selectedZone?.name ?? '尚未選擇分區'}</p></div><button className="primary-button" onClick={openNewRecord} disabled={!selectedProject || !selectedZone}>＋ 新增紀錄</button></div>
-          {recordForm && <div className="form-panel"><h3>{editingRecordId ? '修改調查紀錄' : '新增調查紀錄'}</h3><p className="form-context">{selectedProject?.name} ／ {selectedZone?.name}</p><div className="form-grid"><label>物種名稱<input list="known-species-list" value={recordDraft.species} onChange={e => setRecordDraft({ ...recordDraft, species: e.target.value })} placeholder="輸入物種名稱或學名"/><datalist id="known-species-list">{knownSpecies.map(name => <option key={name} value={name}/>)}</datalist><small>可選擇曾記錄的物種；清單沒有的名稱也可以直接記錄。</small></label><label>數量<input type="number" min="1" step="1" value={recordDraft.count} onChange={e => setRecordDraft({ ...recordDraft, count: e.target.value })}/></label><label>調查日期<input type="date" value={recordDraft.surveyDate} onChange={e => setRecordDraft({ ...recordDraft, surveyDate: e.target.value })}/></label><label>調查時間<input type="time" value={recordDraft.surveyTime} onChange={e => setRecordDraft({ ...recordDraft, surveyTime: e.target.value })}/></label><label>棲地（選填）<select value={recordDraft.habitat} onChange={e => setRecordDraft({ ...recordDraft, habitat: e.target.value })}><option value="">請選擇</option>{data.habitats.map(item => <option key={item} value={item}>{item}</option>)}</select></label><label>行為（選填）<select value={recordDraft.behavior} onChange={e => setRecordDraft({ ...recordDraft, behavior: e.target.value })}><option value="">請選擇</option>{data.behaviors.map(item => <option key={item} value={item}>{item}</option>)}</select></label></div><label>備註（選填）<textarea value={recordDraft.notes} onChange={e => setRecordDraft({ ...recordDraft, notes: e.target.value })} rows={3}/></label><div className="form-actions"><button className="secondary-button" onClick={finishRecordEntry}>取消</button>{editingRecordId ? <button className="primary-button" onClick={saveRecord}>保存修改</button> : <><button className="secondary-button" onClick={saveRecord}>儲存繼續</button><button className="primary-button" onClick={() => { saveRecord(); setRecordForm(false) }}>完成儲存</button></>}</div></div>}
+          {recordForm && <div className="form-panel"><h3>{editingRecordId ? '修改調查紀錄' : '新增調查紀錄'}</h3><p className="form-context">{selectedProject?.name} ／ {selectedZone?.name}</p><div className="record-entry-grid"><label className="species-field">物種名稱<input list="known-species-list" value={recordDraft.species} onChange={e => setRecordDraft({ ...recordDraft, species: e.target.value })} placeholder="輸入物種名稱或學名"/><datalist id="known-species-list">{knownSpecies.map(name => <option key={name} value={name}/>)}</datalist><small>可輸入物種名稱；未在清單中的物種也可先記錄。</small></label><label className="count-field">數量<input type="number" min="1" step="1" value={recordDraft.count} onChange={e => setRecordDraft({ ...recordDraft, count: e.target.value })}/></label><label>調查日期<input type="date" value={recordDraft.surveyDate} onChange={e => setRecordDraft({ ...recordDraft, surveyDate: e.target.value })}/></label><label>調查時間<input type="time" value={recordDraft.surveyTime} onChange={e => setRecordDraft({ ...recordDraft, surveyTime: e.target.value })}/></label><label>棲地（選填）<select value={recordDraft.habitat} onChange={e => setRecordDraft({ ...recordDraft, habitat: e.target.value })}><option value="">請選擇</option>{data.habitats.map(item => <option key={item} value={item}>{item}</option>)}</select></label><label>行為（選填）<select value={recordDraft.behavior} onChange={e => setRecordDraft({ ...recordDraft, behavior: e.target.value })}><option value="">請選擇</option>{data.behaviors.map(item => <option key={item} value={item}>{item}</option>)}</select></label></div><div className="gps-entry-row"><div><small>GPS 座標</small><strong>{recordDraft.latitude !== null && recordDraft.longitude !== null ? recordDraft.latitude.toFixed(6) + ', ' + recordDraft.longitude.toFixed(6) : '尚未定位'}</strong>{recordDraft.gpsAccuracyM !== null && <small>精度約 ±{Math.round(recordDraft.gpsAccuracyM)} 公尺</small>}</div><button type="button" className="outline-button" onClick={captureRecordGPS}>取得目前位置</button></div><label>備註（選填）<textarea value={recordDraft.notes} onChange={e => setRecordDraft({ ...recordDraft, notes: e.target.value })} rows={3}/></label><div className="form-actions"><button className="secondary-button" onClick={finishRecordEntry}>取消</button>{editingRecordId ? <button className="primary-button" onClick={saveRecord}>保存修改</button> : <><button className="secondary-button" onClick={saveRecord}>儲存繼續</button><button className="primary-button" onClick={() => { saveRecord(); setRecordForm(false) }}>完成儲存</button></>}</div></div>}
           {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>新增第一筆物種觀察紀錄。</p><button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button></div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
         {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>打卡功能將在後續階段接入時間、GPS 及離線保存。</p></div></div><div className="empty-panel"><h3>打卡功能尚未啟用</h3><p>目前不會產生正式打卡資料。</p></div></>}
