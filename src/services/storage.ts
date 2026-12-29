@@ -166,10 +166,11 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * from its original single AppData object to the normalized relational tables.
  */
 const BROWSER_DATABASE_NAME = 'log-together-local'
-const BROWSER_DATABASE_VERSION = 3
+const BROWSER_DATABASE_VERSION = 4
 const OBJECT_STORE = 'app'
 const GPS_POINTS_STORE = 'gps_track_points'
 const GPS_TRACK_SEQUENCE_INDEX = 'track_sequence'
+const GPS_TRACK_TIME_INDEX = 'track_time_sequence'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
 const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
@@ -297,6 +298,9 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
         : db.createObjectStore(GPS_POINTS_STORE, { keyPath: 'id' })
       if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_SEQUENCE_INDEX)) {
         gpsStore.createIndex(GPS_TRACK_SEQUENCE_INDEX, ['trackId', 'sequenceNo'])
+      }
+      if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_TIME_INDEX)) {
+        gpsStore.createIndex(GPS_TRACK_TIME_INDEX, ['trackId', 'recordedAt', 'sequenceNo', 'id'])
       }
 
       // Version 1 stored every GPS point inside the workspace snapshot.
@@ -458,6 +462,80 @@ export async function loadGpsTrackPointsAfter(
       transaction.oncomplete = () => resolve(results)
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to load GPS track page'))
       transaction.onabort = () => reject(transaction.error ?? new Error('GPS track page read aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * Read one track in recorded-time order for a stable, memory-bounded two-way
+ * merge. The compound key provides keyset pagination without OFFSET rescans.
+ */
+export async function loadGpsTrackPointsAfterTime(
+  trackId: string,
+  after: { recordedAt: string; sequenceNo: number; id: string } | null = null,
+  limit = 1000,
+): Promise<GpsTrackPoint[]> {
+  const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)))
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = after
+      ? await nativeQuery(
+        `SELECT * FROM gps_track_points
+         WHERE track_id = ? AND (
+           recorded_at > ? OR
+           (recorded_at = ? AND sequence_no > ?) OR
+           (recorded_at = ? AND sequence_no = ? AND id > ?)
+         )
+         ORDER BY recorded_at, sequence_no, id LIMIT ?`,
+        [trackId, after.recordedAt, after.recordedAt, after.sequenceNo,
+          after.recordedAt, after.sequenceNo, after.id, safeLimit],
+      )
+      : await nativeQuery(
+        'SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY recorded_at, sequence_no, id LIMIT ?',
+        [trackId, safeLimit],
+      )
+    return rows.map(row => ({
+      id: asString(row.id), trackId: asString(row.track_id), sequenceNo: asNumber(row.sequence_no),
+      recordedAt: asString(row.recorded_at), latitude: asNumber(row.latitude), longitude: asNumber(row.longitude),
+      altitudeM: typeof row.altitude_m === 'number' ? row.altitude_m : null,
+      accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
+      speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
+      headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
+    }))
+  }
+  if (typeof indexedDB === 'undefined') {
+    return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
+      .filter(point => point.trackId === trackId && (!after ||
+        point.recordedAt > after.recordedAt ||
+        (point.recordedAt === after.recordedAt && (point.sequenceNo > after.sequenceNo ||
+          (point.sequenceNo === after.sequenceNo && point.id > after.id)))))
+      .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
+        a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
+      .slice(0, safeLimit)
+  }
+  const db = await openBrowserDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readonly')
+      const index = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_TIME_INDEX)
+      const lower: IDBValidKey = after
+        ? [trackId, after.recordedAt, after.sequenceNo, after.id]
+        : [trackId, '', -1, '']
+      const upper: IDBValidKey = [trackId, '\uffff', Number.MAX_SAFE_INTEGER, '\uffff']
+      const range = IDBKeyRange.bound(lower, upper, !!after, false)
+      const results: GpsTrackPoint[] = []
+      const request = index.openCursor(range, 'next')
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor || results.length >= safeLimit) return
+        results.push(cursor.value as GpsTrackPoint)
+        cursor.continue()
+      }
+      transaction.oncomplete = () => resolve(results)
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to load time-ordered GPS page'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Time-ordered GPS page read aborted'))
     })
   } finally {
     db.close()
