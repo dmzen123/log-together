@@ -14,3 +14,5 @@
 
 /* Compact survey record entry and GPS */
 .record-entry-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(74px,.8fr) repeat(2,minmax(130px,1fr));gap:12px;align-items:end}.record-entry-grid label{min-width:0}.record-entry-grid .count-field input{max-width:100%}.gps-entry-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:11px 13px;background:#f2f6ef;border:1px solid #e2eade;border-radius:9px}.gps-entry-row>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}.gps-entry-row small{font-size:10px;color:#849181}.gps-entry-row strong{font-size:12px;color:#426447;font-variant-numeric:tabular-nums}.gps-entry-row button{white-space:nowrap}@media(max-width:650px){.record-entry-grid{grid-template-columns:minmax(0,1fr) 82px;gap:10px}.record-entry-grid .species-field{grid-column:1 / -1}.gps-entry-row{align-items:flex-start}.gps-entry-row>div{display:grid;gap:4px}}
+
+.record-entry-grid label+label{margin-top:0}
