@@ -291,30 +291,30 @@ function App() {
     const maxPathVertices = 2500
     const stride = Math.max(1, Math.ceil(selectedTrackPoints.length / maxPathVertices))
     const pathParts: string[] = []
-    let first: { x: number; y: number } | null = null
-    let last: { x: number; y: number } | null = null
     const finalIndex = selectedTrackPoints.length - 1
-    let lastSampledIndex = -1
-    const appendSampledPoint = (index: number) => {
+    const toMapPoint = (index: number) => {
       const projected = projectGpsPointAtZoomZero(selectedTrackPoints[index])
-      const point = {
+      return {
         x: projected.x * scale - startTileX * 256,
         y: projected.y * scale - startTileY * 256,
       }
-      if (!first) first = point
-      last = point
+    }
+    let lastSampledIndex = -1
+    for (let index = 0; index <= finalIndex; index += stride) {
+      const point = toMapPoint(index)
       pathParts.push(`${pathParts.length ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
       lastSampledIndex = index
     }
-    for (let index = 0; index <= finalIndex; index += stride) appendSampledPoint(index)
-    if (lastSampledIndex !== finalIndex) appendSampledPoint(finalIndex)
-    if (!first || !last) return null
+    if (lastSampledIndex !== finalIndex) {
+      const point = toMapPoint(finalIndex)
+      pathParts.push(`L ${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
+    }
     return {
       zoom,
       tiles,
       path: pathParts.join(' '),
-      start: first,
-      end: last,
+      start: toMapPoint(0),
+      end: toMapPoint(finalIndex),
     }
   }, [page, selectedTrackPoints, gpsPointRevision])
   useEffect(() => {
