@@ -265,7 +265,7 @@ function App() {
           gpsPointCounts.get(selectedTrackId) ?? 0,
           gpsPointCountsRef.current.get(selectedTrackId) ?? 0,
         )
-        const stride = Math.max(1, Math.ceil(initialPointCount / 2500))
+        let stride = Math.max(1, Math.ceil(initialPointCount / 2500))
         const samples: GpsTrackPoint[] = []
         const recent: GpsTrackPoint[] = []
         let bounds: GpsProjectedBounds | undefined
@@ -283,6 +283,14 @@ function App() {
             continue
           }
           noProgressRetries = 0
+          const desiredStride = Math.max(1, Math.ceil(
+            Math.max(initialPointCount, gpsPointCountsRef.current.get(selectedTrackId) ?? 0) / 2500,
+          ))
+          if (desiredStride > stride) {
+            const retained = samples.filter((point, index) => index === 0 || point.sequenceNo % desiredStride === 0)
+            samples.splice(0, samples.length, ...retained)
+            stride = desiredStride
+          }
           for (let index = 0; index < batch.length; index += 1) {
             const point = batch[index]
             const globalIndex = offset + index
