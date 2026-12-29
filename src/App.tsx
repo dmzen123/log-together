@@ -11,6 +11,10 @@ const nav: { id: Page; label: string; icon: string; admin?: boolean }[] = [
 ]
 const todayISO = () => { const d = new Date(); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, '0'); const day = String(d.getDate()).padStart(2, '0'); return `${y}-${m}-${day}` }
 const nowTime = () => new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+const localDateKey = (value: string) => {
+  const date = new Date(value)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
 const parseProjectDateRange = (name: string): { startDate: string; endDate: string } | null => {
   const toISO = (year: number, month: number, day: number) => {
     const date = new Date(year, month - 1, day)
@@ -144,8 +148,7 @@ function App() {
   const formatStorageSize = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / (1024 * 1024)).toFixed(2)} MB`
 
   const filteredAttendanceEvents = useMemo(() => data.attendanceEvents.filter(event => {
-    const eventDate = new Date(event.recordedAt)
-    const localDate = `${eventDate.getFullYear()}-${String(eventDate.getMonth() + 1).padStart(2, '0')}-${String(eventDate.getDate()).padStart(2, '0')}`
+    const localDate = localDateKey(event.recordedAt)
     return (!attendanceStartDate || localDate >= attendanceStartDate) && (!attendanceEndDate || localDate <= attendanceEndDate)
   }).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)), [data.attendanceEvents, attendanceStartDate, attendanceEndDate])
   const filteredHistoryRecords = useMemo(() => {
@@ -164,8 +167,7 @@ function App() {
   const attendanceAudit = useMemo(() => {
     const byDate = new Map<string, typeof data.attendanceEvents>()
     for (const event of data.attendanceEvents) {
-      const date = new Date(event.recordedAt)
-      const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      const day = localDateKey(event.recordedAt)
       byDate.set(day, [...(byDate.get(day) ?? []), event])
     }
     const issues: { date: string; type: string; detail: string; recordedAt: string }[] = []
@@ -185,7 +187,9 @@ function App() {
     }
     return issues.sort((a, b) => b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt))
   }, [data.attendanceEvents])
-  const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
+  const latestAttendance = data.attendanceEvents
+    .filter(event => localDateKey(event.recordedAt) === todayISO())
+    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
   const activeTrack = data.gpsTracks.find(track => track.status === 'recording')
   const activeTrackId = activeTrack?.id
