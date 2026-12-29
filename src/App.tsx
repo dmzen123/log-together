@@ -333,7 +333,7 @@ function App() {
         return [project?.name ?? '', zone?.name ?? '', record.species, species?.scientificName ?? '', record.count, record.surveyDate, record.surveyTime, record.latitude, record.longitude, record.gpsAccuracyM, record.altitudeM, record.direction ?? '', record.habitat, record.behavior, record.notes, data.photos.filter(photo => photo.observationId === record.id).length, record.id]
       }),
     ]
-    const speciesTotals = Object.values(exportedRecords.reduce<Record<string, { records: number; count: number; scientificName: string }>>((totals, record) => {
+    const speciesTotals = Object.entries(exportedRecords.reduce<Record<string, { records: number; count: number; scientificName: string }>>((totals, record) => {
       const key = record.species.trim() || '未命名物種'
       const species = data.speciesCatalog.find(item => item.commonName === key || item.scientificName.toLocaleLowerCase() === key.toLocaleLowerCase())
       const item = totals[key] ?? { records: 0, count: 0, scientificName: species?.scientificName ?? '' }
@@ -341,7 +341,7 @@ function App() {
       item.count += Number.isFinite(record.count) && record.count > 0 ? record.count : 0
       totals[key] = item
       return totals
-    }, {})).sort((a, b) => b.count - a.count)
+    }, {})).map(([name, stats]) => ({ name, ...stats })).sort((a, b) => b.count - a.count)
     const attendanceRows: XlsxCell[][] = [
       ['日期', '時間', '打卡類型', '緯度', '經度', 'GPS 精度（公尺）', '同步狀態', '紀錄 ID'],
       ...exportedAttendance.map(event => {
@@ -368,7 +368,7 @@ function App() {
     ]
     downloadXlsx([
       { name: '調查紀錄', rows: recordRows },
-      { name: '物種統計', rows: [['物種', '學名', '紀錄筆數', '個體數量'], ...speciesTotals.map(item => [item[0], item.scientificName, item.records, item.count] as XlsxCell[])] },
+      { name: '物種統計', rows: [['物種', '學名', '紀錄筆數', '個體數量'], ...speciesTotals.map(item => [item.name, item.scientificName, item.records, item.count] as XlsxCell[])] },
       { name: '案件統計', rows: projectRows },
       { name: '打卡紀錄', rows: attendanceRows },
       { name: 'GPS軌跡清單', rows: trackRows },
@@ -378,60 +378,6 @@ function App() {
     setNotice('已產生正式 XLSX 活頁簿，共 7 個工作表；調查紀錄 ' + exportedRecords.length + ' 筆、打卡 ' + exportedAttendance.length + ' 筆')
   }
 
-  function exportHistoryCsv() {
-    if (!filteredHistoryRecords.length) { setNotice('目前篩選範圍沒有調查紀錄'); return }
-    const escapeCell = (value: string | number) => {
-      const text = String(value)
-      const safe = /^[=+@\-\t\r]/.test(text) ? "'" + text : text
-      return `"${safe.replace(/"/g, '""')}"`
-    }
-    const rows = [
-      ['案件', '分區', '物種中文名／記錄名稱', '學名', '數量', '調查日期', '調查時間', '緯度', '經度', 'GPS 精度（公尺）', '飛行海拔（公尺）', '飛行方向', '棲地', '行為', '備註', '紀錄 ID'],
-      ...filteredHistoryRecords.map(record => {
-        const project = projects.find(item => item.id === record.projectId)
-        const zone = project?.zones.find(item => item.id === record.zoneId)
-        const catalogEntry = data.speciesCatalog.find(item => item.commonName === record.species)
-        return [
-          project?.name ?? '', zone?.name ?? '', record.species, catalogEntry?.scientificName ?? '',
-          record.count, record.surveyDate, record.surveyTime, record.latitude ?? '', record.longitude ?? '',
-          record.gpsAccuracyM ?? '', record.altitudeM ?? '', record.direction ?? '', record.habitat,
-          record.behavior, record.notes, record.id,
-        ]
-      }),
-    ]
-    const csv = '\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\r\n')
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `LOG_TOGETHER_調查紀錄_${todayISO()}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-    setNotice(`已匯出 ${filteredHistoryRecords.length} 筆調查紀錄（Excel 可開啟 CSV）`)
-  }
-
-  function exportAttendanceCsv() {
-    if (!filteredAttendanceEvents.length) { setNotice('目前篩選範圍沒有打卡紀錄'); return }
-    const escapeCell = (value: string | number) => {
-      const text = String(value)
-      const safe = /^[=+@\-\t\r]/.test(text) ? `'${text}` : text
-      return `"${safe.replace(/"/g, '""')}"`
-    }
-    const rows = [
-      ['日期', '時間', '打卡類型', '緯度', '經度', 'GPS 精度（公尺）', '同步狀態'],
-      ...filteredAttendanceEvents.map(event => {
-        const date = new Date(event.recordedAt)
-        return [date.toLocaleDateString('zh-TW'), date.toLocaleTimeString('zh-TW', { hour12: false }), event.eventType === 'clock_in' ? '上班' : '下班', event.latitude ?? '', event.longitude ?? '', event.accuracyM ?? '', event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗']
-      }),
-    ]
-    const csv = '\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\r\n')
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `LOG_TOGETHER_打卡紀錄_${todayISO()}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-    setNotice(`已匯出 ${filteredAttendanceEvents.length} 筆打卡紀錄（Excel 可開啟 CSV）`)
-  }
   async function recordAttendance() {
     if (checkinSubmitting) return
     setCheckinSubmitting(true)
