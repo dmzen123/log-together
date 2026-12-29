@@ -166,10 +166,11 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * from its original single AppData object to the normalized relational tables.
  */
 const BROWSER_DATABASE_NAME = 'log-together-local'
-const BROWSER_DATABASE_VERSION = 4
+const BROWSER_DATABASE_VERSION = 5
 const OBJECT_STORE = 'app'
 const GPS_POINTS_STORE = 'gps_track_points'
 const GPS_TRACK_SEQUENCE_INDEX = 'track_sequence'
+const GPS_TRACK_SEQUENCE_ID_INDEX = 'track_sequence_id'
 const GPS_TRACK_TIME_INDEX = 'track_time_sequence'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
@@ -299,6 +300,9 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
       if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_SEQUENCE_INDEX)) {
         gpsStore.createIndex(GPS_TRACK_SEQUENCE_INDEX, ['trackId', 'sequenceNo'])
       }
+      if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_SEQUENCE_ID_INDEX)) {
+        gpsStore.createIndex(GPS_TRACK_SEQUENCE_ID_INDEX, ['trackId', 'sequenceNo', 'id'])
+      }
       if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_TIME_INDEX)) {
         gpsStore.createIndex(GPS_TRACK_TIME_INDEX, ['trackId', 'recordedAt', 'sequenceNo', 'id'])
       }
@@ -416,6 +420,7 @@ export async function loadGpsTrackPointsAfter(
   trackId: string,
   afterSequenceNo = -1,
   limit = 2000,
+  afterPointId = '',
 ): Promise<GpsTrackPoint[]> {
   const safeAfter = Math.max(-1, Math.floor(afterSequenceNo))
   const safeLimit = Math.max(1, Math.min(5000, Math.floor(limit)))
@@ -436,18 +441,19 @@ export async function loadGpsTrackPointsAfter(
   }
   if (typeof indexedDB === 'undefined') {
     return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
-      .filter(point => point.trackId === trackId && point.sequenceNo > safeAfter)
-      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .filter(point => point.trackId === trackId && (point.sequenceNo > safeAfter ||
+        (point.sequenceNo === safeAfter && point.id.localeCompare(afterPointId) > 0)))
+      .sort((a, b) => a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
       .slice(0, safeLimit)
   }
   const db = await openBrowserDatabase()
   try {
     return await new Promise((resolve, reject) => {
       const transaction = db.transaction(GPS_POINTS_STORE, 'readonly')
-      const index = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX)
+      const index = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_ID_INDEX)
       const range = IDBKeyRange.bound(
-        [trackId, safeAfter],
-        [trackId, Number.MAX_SAFE_INTEGER],
+        [trackId, safeAfter, afterPointId],
+        [trackId, Number.MAX_SAFE_INTEGER, '\uffff'],
         true,
         false,
       )
