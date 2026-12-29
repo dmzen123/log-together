@@ -44,3 +44,15 @@
     align-items: flex-start;
   }
 }
+
+
+.attendance-sync-status {
+  flex: none;
+  color: #7b8978;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.attendance-list .record-row {
+  align-items: center;
+}
