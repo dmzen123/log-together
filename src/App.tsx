@@ -514,7 +514,16 @@ function App() {
     const now = new Date().toISOString()
     const track: GpsTrack = { id: createId(), name: '未命名軌跡', startedAt: now, endedAt: null, status: 'recording', createdAt: now, updatedAt: now }
     gpsRecordingTrackIdRef.current = track.id
+    const nextTracks = [track, ...data.gpsTracks]
     setData(prev => ({ ...prev, gpsTracks: [track, ...prev.gpsTracks] }))
+    try {
+      await saveAppData({ ...data, gpsTracks: nextTracks }, { preserveGpsPoints: true })
+    } catch {
+      gpsRecordingTrackIdRef.current = null
+      setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.filter(item => item.id !== track.id) }))
+      setNotice('新軌跡無法保存到本機，未開始定位；請檢查儲存空間')
+      return
+    }
     setSelectedTrackId(track.id)
     setNotice(backgroundNotificationGranted
       ? '已開始 GPS 軌跡記錄；背景定位通知會持續顯示'
@@ -590,6 +599,7 @@ function App() {
         createdAt: now,
         updatedAt: now,
       }
+      await saveAppData({ ...data, gpsTracks: [mergedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
       let mergedBounds: GpsProjectedBounds | undefined
       const mergedPoints: GpsTrackPoint[] = []
       for (let offset = 0; offset < points.length; offset += 1000) {
