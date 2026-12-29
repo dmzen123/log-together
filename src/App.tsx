@@ -391,6 +391,18 @@ function App() {
     let webWatchId: number | null = null
     let nativeWatcherId: string | null = null
 
+    const pauseCapture = (message: string) => {
+      if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
+      gpsRecordingTrackIdRef.current = null
+      setData(prev => ({
+        ...prev,
+        gpsTracks: prev.gpsTracks.map(track => track.id === trackId
+          ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() }
+          : track),
+      }))
+      setNotice(message)
+    }
+
     const appendLocation = (location: {
       time: number
       latitude: number
@@ -505,7 +517,11 @@ function App() {
             }, (location, error) => {
               if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
               if (error) {
-                setNotice(error.code === 'NOT_AUTHORIZED' ? 'GPS 權限未授予，請至系統設定允許定位' : '背景 GPS 暫時無法取得定位，請確認定位服務')
+                if (error.code === 'NOT_AUTHORIZED') {
+                  pauseCapture('GPS 權限未授予，軌跡已暫停；請至系統設定允許定位後再繼續')
+                } else {
+                  setNotice('背景 GPS 暫時無法取得定位，請確認定位服務')
+                }
                 return
               }
               if (location) appendLocation({
@@ -529,7 +545,7 @@ function App() {
 
       if (cancelled) return
       if (!navigator.geolocation) {
-        if (!cancelled) setNotice('此裝置不支援 GPS 定位，軌跡暫停採集')
+        pauseCapture('此裝置不支援 GPS 定位，軌跡已暫停')
         return
       }
       webWatchId = navigator.geolocation.watchPosition(position => appendLocation({
@@ -542,7 +558,11 @@ function App() {
         bearing: position.coords.heading,
       }), error => {
         if (cancelled || gpsRecordingTrackIdRef.current !== trackId) return
-        setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
+        if (error.code === error.PERMISSION_DENIED) {
+          pauseCapture('GPS 定位權限遭拒，軌跡已暫停；允許定位後可繼續記錄')
+        } else {
+          setNotice('目前無法取得 GPS 座標，請確認定位服務是否開啟')
+        }
       }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
     }
 
@@ -553,7 +573,7 @@ function App() {
       else lastGpsPointByTrack.current.delete(trackId)
       startWatcher()
     }).catch(() => {
-      if (!cancelled) setNotice('無法讀取軌跡最後一筆座標，為避免序號錯亂已暫停定位')
+      pauseCapture('無法讀取軌跡最後一筆座標，已暫停定位以避免序號錯亂')
     })
     return () => {
       cancelled = true
@@ -619,10 +639,22 @@ function App() {
   async function resumeGpsTrack(track: GpsTrack) {
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
     await resetGpsPointAppendFailure()
+    let backgroundNotificationGranted = false
+    if (Capacitor.getPlatform() === 'android') {
+      try {
+        const permission = await LocalNotifications.checkPermissions()
+        const result = permission.display === 'granted' ? permission : await LocalNotifications.requestPermissions()
+        backgroundNotificationGranted = result.display === 'granted'
+      } catch {
+        backgroundNotificationGranted = false
+      }
+    }
     gpsRecordingTrackIdRef.current = track.id
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
     setSelectedTrackId(track.id)
-    setNotice('軌跡已繼續記錄')
+    setNotice(backgroundNotificationGranted
+      ? '軌跡已繼續記錄；背景定位通知會持續顯示'
+      : '軌跡已繼續記錄；目前僅保證 App 前景定位，若要鎖屏記錄請允許通知權限')
   }
   function stopGpsTrack(track: GpsTrack) {
     const name = window.prompt('請輸入這條 GPS 軌跡的名稱', track.name === '未命名軌跡' ? `軌跡 ${new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}` : track.name)
