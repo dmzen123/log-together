@@ -1168,7 +1168,8 @@ export function saveAppData(data: AppData): Promise<void> {
       const previous = lastPersistedNativeSnapshot
       const preserveGpsTables = !!previous &&
         data.gpsTracks === previous.gpsTracks &&
-        data.gpsTrackPoints === lastPersistedGpsPointsSource
+        data.gpsTrackPoints === lastPersistedGpsPointsSource &&
+        data.gpsTrackPoints.length === lastPersistedGpsPointCount
       await writeNativeRelationalData(snapshot, preserveGpsTables)
       lastPersistedNativeSnapshot = {
         ...snapshot,
@@ -1191,7 +1192,8 @@ export function saveAppData(data: AppData): Promise<void> {
     const previous = lastPersistedNativeSnapshot
     const preserveGpsPoints = !!previous &&
       data.gpsTracks === previous.gpsTracks &&
-      data.gpsTrackPoints === lastPersistedGpsPointsSource
+      data.gpsTrackPoints === lastPersistedGpsPointsSource &&
+      data.gpsTrackPoints.length === lastPersistedGpsPointCount
     await writeToIndexedDB(snapshot, preserveGpsPoints)
     lastPersistedNativeSnapshot = {
       ...snapshot,
