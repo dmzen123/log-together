@@ -90,14 +90,56 @@ function App() {
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
   const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
-  const routeLine = selectedTrackPoints.length > 1 ? selectedTrackPoints.map((point, index) => {
-    const lats = selectedTrackPoints.map(item => item.latitude)
-    const lons = selectedTrackPoints.map(item => item.longitude)
-    const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons)
-    const x = 8 + ((point.longitude - minLon) / (maxLon - minLon || 1)) * 84
-    const y = 92 - ((point.latitude - minLat) / (maxLat - minLat || 1)) * 84
-    return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
-  }).join(' ') : ''
+  const trackMap = (() => {
+    if (!selectedTrackPoints.length) return null
+    const projectAtZoomZero = (point: GpsTrackPoint) => {
+      const latitude = Math.max(-85.05112878, Math.min(85.05112878, point.latitude))
+      const sin = Math.sin(latitude * Math.PI / 180)
+      return {
+        x: (point.longitude + 180) / 360 * 256,
+        y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 256,
+      }
+    }
+    const basePoints = selectedTrackPoints.map(projectAtZoomZero)
+    const minX = Math.min(...basePoints.map(point => point.x))
+    const maxX = Math.max(...basePoints.map(point => point.x))
+    const minY = Math.min(...basePoints.map(point => point.y))
+    const maxY = Math.max(...basePoints.map(point => point.y))
+    const span = Math.max(maxX - minX, maxY - minY)
+    const zoom = Math.max(3, Math.min(17, Math.floor(Math.log2(700 / Math.max(span, 0.00001)))))
+    const scale = 2 ** zoom
+    const centerX = (minX + maxX) / 2 * scale
+    const centerY = (minY + maxY) / 2 * scale
+    const startTileX = Math.floor(centerX / 256) - 1
+    const startTileY = Math.floor(centerY / 256) - 1
+    const worldTiles = 2 ** zoom
+    const tiles = Array.from({ length: 9 }, (_, index) => {
+      const x = startTileX + index % 3
+      const y = startTileY + Math.floor(index / 3)
+      return {
+        key: `${zoom}-${x}-${y}`,
+        url: x >= 0 && x < worldTiles && y >= 0 && y < worldTiles
+          ? `https://tile.openstreetmap.org/${zoom}/${x}/${y}.png`
+          : '',
+        left: index % 3 * 256,
+        top: Math.floor(index / 3) * 256,
+      }
+    })
+    const path = basePoints.map((point, index) => {
+      const x = point.x * scale - startTileX * 256
+      const y = point.y * scale - startTileY * 256
+      return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
+    }).join(' ')
+    const first = basePoints[0]
+    const last = basePoints[basePoints.length - 1]
+    return {
+      zoom,
+      tiles,
+      path,
+      start: { x: first.x * scale - startTileX * 256, y: first.y * scale - startTileY * 256 },
+      end: { x: last.x * scale - startTileX * 256, y: last.y * scale - startTileY * 256 },
+    }
+  })()
   useEffect(() => {
     if (!dataReady || !activeTrackId) return
     if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，軌跡暫停採集'); return }
@@ -486,7 +528,7 @@ function App() {
           <div className="section-heading"><div><h2>已保存軌跡</h2><p>依實際開始記錄時間由新到舊排列。</p></div></div>
           {mergeTrackIds.length > 0 && <div className="track-merge-panel"><span>已選取 {mergeTrackIds.length}／2 條軌跡（僅能合併已完成軌跡）</span><div><button className="secondary-button" onClick={() => setMergeTrackIds([])}>取消選取</button><button className="primary-button" onClick={mergeGpsTracks} disabled={mergeTrackIds.length !== 2}>合併成新軌跡</button></div></div>}
           <div className="track-list">{data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).length ? data.gpsTracks.filter(track => track.status !== 'deleted').sort((a,b) => b.startedAt.localeCompare(a.startedAt)).map(track => <div className={`track-row ${selectedTrackId === track.id ? 'selected' : ''}`} key={track.id}><div className="track-row-main"><strong>{track.name}</strong><small>{new Date(track.startedAt).toLocaleString('zh-TW', { hour12: false })}　·　{data.gpsTrackPoints.filter(point => point.trackId === track.id).length} 個座標點</small></div><span className={`track-state ${track.status === 'recording' ? 'recording' : track.status === 'paused' ? 'paused' : 'completed'}`}>{track.status === 'recording' ? '記錄中' : track.status === 'paused' ? '已暫停' : '已完成'}</span><div className="row-actions"><button className="secondary-button" onClick={() => setSelectedTrackId(track.id)}>查看</button>{track.status === 'completed' && <><button className={mergeTrackIds.includes(track.id) ? 'primary-button' : 'secondary-button'} onClick={() => toggleMergeTrack(track)}>{mergeTrackIds.includes(track.id) ? '已選取' : '選取合併'}</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'gpx')}>GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(track, 'kml')}>KML</button><button className="secondary-button" onClick={() => renameGpsTrack(track)}>改名</button></>}<button className="secondary-button" onClick={() => deleteGpsTrack(track)}>刪除</button></div></div>) : <div className="empty-panel"><h3>尚無 GPS 軌跡</h3><p>按「開始記錄」後，裝置會在 LOG TOGETHER 開啟期間收集 GPS 座標。</p></div>}</div>
-          {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">路線形狀預覽（非底圖）</div>{selectedTrackPoints.length > 1 ? <svg viewBox="0 0 100 100" role="img" aria-label="GPS 軌跡路線預覽"><path d={routeLine} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={Number(routeLine.match(/M ([\\d.]+)/)?.[1] ?? 8)} cy={Number(routeLine.match(/M [\\d.]+ ([\\d.]+)/)?.[1] ?? 92)} r="2.5" fill="currentColor"/></svg> : <p>{selectedTrackPoints.length ? '目前只有一個座標點，尚不足以繪出路線。' : '這條軌跡尚未取得 GPS 座標。'}</p>}</div><div className="track-point-list">{selectedTrackPoints.slice(-8).reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
+          {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">地圖路線（需要網路載入 OpenStreetMap 底圖）</div>{trackMap ? <div className="track-map"><div className="track-map-tiles">{trackMap.tiles.map(tile => tile.url ? <img key={tile.key} src={tile.url} alt="" draggable={false} style={{ left: tile.left, top: tile.top }}/> : <div key={tile.key} className="track-map-empty-tile" style={{ left: tile.left, top: tile.top }}/>)}</div><svg viewBox="0 0 768 768" role="img" aria-label="GPS 軌跡地圖路線"><path d={trackMap.path} fill="none" stroke="#176b36" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={trackMap.start.x} cy={trackMap.start.y} r="7" fill="#187a3c" stroke="white" strokeWidth="3"/><circle cx={trackMap.end.x} cy={trackMap.end.y} r="7" fill="#c34a35" stroke="white" strokeWidth="3"/></svg></div> : <p>這條軌跡尚未取得 GPS 座標。</p>}<small className="track-map-attribution">地圖資料 © OpenStreetMap contributors</small></div><div className="track-point-list">{selectedTrackPoints.slice(-8).reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
           <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前為前景 GPS 軌跡測試</strong><br/>離開頁面、鎖定螢幕或系統回收應用程式時，定位可能中斷；Android 原生背景服務、地圖底圖與軌跡合併仍待後續開發及實機驗證。</span></div>
         </>}
         {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步</h1><p>目前為本機資料測試階段，尚未連接雲端。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>尚未連接雲端</h2><p>案件及調查紀錄目前保存在此瀏覽器，後續會接入 SQLite 與 Supabase 手動同步。</p></div></>}
