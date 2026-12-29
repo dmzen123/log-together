@@ -15,6 +15,7 @@ function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
+  const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -61,6 +62,8 @@ function App() {
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
   const recordCount = records.filter(r => !r.deletedAt).length
   const pendingCount = 0
+  const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
+  const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
   const knownSpecies = [...new Set([
     ...records.filter(r => !r.deletedAt).map(r => r.species),
     ...data.speciesCatalog.filter(item => item.isActive).flatMap(item => [item.commonName, item.scientificName].filter(Boolean)),
@@ -75,6 +78,26 @@ function App() {
     (!speciesFilters.family || item.family === speciesFilters.family),
   ).sort((a,b) => a.commonName.localeCompare(b.commonName, 'zh-TW'))
 
+  async function recordAttendance() {
+    if (checkinSubmitting) return
+    setCheckinSubmitting(true)
+    const eventType = isCurrentlyCheckedIn ? 'clock_out' : 'clock_in'
+    const recordedAt = new Date().toISOString()
+    let position: { latitude: number; longitude: number; accuracyM: number } | null = null
+    if (navigator.geolocation) {
+      position = await new Promise(resolve => {
+        navigator.geolocation.getCurrentPosition(
+          value => resolve({ latitude: value.coords.latitude, longitude: value.coords.longitude, accuracyM: value.coords.accuracy }),
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+        )
+      })
+    }
+    const event = { id: createId(), eventType, recordedAt, latitude: position?.latitude ?? null, longitude: position?.longitude ?? null, accuracyM: position?.accuracyM ?? null, syncStatus: 'pending' as const }
+    setData(prev => ({ ...prev, attendanceEvents: [event, ...prev.attendanceEvents] }))
+    setNotice(position ? (eventType === 'clock_in' ? '上班打卡完成，已記錄 GPS' : '下班打卡完成，已記錄 GPS') : (eventType === 'clock_in' ? '上班打卡完成（未取得 GPS 座標）' : '下班打卡完成（未取得 GPS 座標）'))
+    setCheckinSubmitting(false)
+  }
   function goToProject(project: Project) {
     setSelectedProjectId(project.id)
     setSelectedZoneId(project.zones[0]?.id ?? '')
@@ -276,7 +299,7 @@ function App() {
       <div className="page-content">
         {page === 'home' && <>
           <section className="welcome-panel"><div><div className="eyebrow">ECOLOGICAL SURVEY RECORDS</div><h1>{isAdmin ? '管理工作總覽' : '讓每一次調查，都留下完整紀錄。'}</h1><p>生態調查紀錄與管理平台</p></div><div className="welcome-art">🌿<span>FIELD<br/>NOTES</span></div></section>
-          <section className="checkin-panel"><div><div className="eyebrow">LOCAL WORKSPACE</div><h2>本機資料狀態</h2><p>案件及調查紀錄會保存在目前瀏覽器。</p></div><div className="checkin-actions"><button className="primary-button" onClick={() => setPage('projects')}>查看我的案件</button></div></section>
+          <section className="checkin-panel"><div><div className="eyebrow">ATTENDANCE</div><h2>{isCurrentlyCheckedIn ? '目前狀態：上班中' : '目前狀態：尚未上班'}</h2><p>依裝置時間記錄打卡；定位失敗時仍可完成打卡。</p></div><div className="checkin-actions"><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button><button className="secondary-button" onClick={() => setPage('checkins')}>打卡紀錄</button></div></section>
           <div className="stats-grid"><div className="stat-card"><span>我的案件</span><strong>{projects.length}</strong><small>目前裝置保存</small></div><div className="stat-card"><span>調查紀錄</span><strong>{recordCount}</strong><small>目前裝置保存</small></div><div className="stat-card"><span>待同步資料</span><strong>{pendingCount}</strong><small>雲端同步尚未啟用</small></div></div>
           <div className="section-heading"><div><h2>我的案件</h2><p>選擇案件，進入分區開始調查</p></div><button className="text-button" onClick={() => setPage('projects')}>查看全部 →</button></div>
           {projects.length ? <div className="project-grid">{projects.slice(0, 2).map(p => <button className="project-card" key={p.id} onClick={() => goToProject(p)}><div className="project-card-top"><span className="project-symbol">⌖</span><span className="status-pill live">{p.status}</span></div><h3>{p.name}</h3><p>▦　{p.startDate} – {p.endDate}</p><div className="project-card-bottom"><span>▤ {p.zones.length} 個分區</span><span>♙ {p.members.length} 位成員</span></div></button>)}</div> : <div className="empty-panel"><h3>目前還沒有案件</h3><p>建立第一個調查案件，就可以開始新增分區及調查紀錄。</p><button className="primary-button" onClick={openNewProject}>＋ 建立案件</button></div>}
@@ -293,7 +316,7 @@ function App() {
           {speciesPickerOpen && <div className="form-panel species-picker"><div className="species-picker-heading"><h3>依分類查找物種</h3><button className="secondary-button" onClick={() => setSpeciesPickerOpen(false)}>關閉</button></div>{activeCatalog.length ? <><div className="species-filter-grid"><label>分類／綱<select value={speciesFilters.className} onChange={e => setSpeciesFilters({ className: e.target.value, orderName: '', family: '' })}><option value="">全部分類</option>{catalogClasses.map(value => <option key={value}>{value}</option>)}</select></label><label>目<select value={speciesFilters.orderName} onChange={e => setSpeciesFilters(prev => ({ ...prev, orderName: e.target.value, family: '' }))}><option value="">全部目</option>{catalogOrders.map(value => <option key={value}>{value}</option>)}</select></label><label>科<select value={speciesFilters.family} onChange={e => setSpeciesFilters(prev => ({ ...prev, family: e.target.value }))}><option value="">全部科</option>{catalogFamilies.map(value => <option key={value}>{value}</option>)}</select></label></div><div className="species-picker-list">{catalogMatches.map(item => <button key={item.id} className="species-choice" onClick={() => chooseCatalogSpecies(item)}><span><strong>{item.commonName}</strong><small>{[item.className, item.orderName, item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><b>選取</b></button>)}</div></> : <p className="helper-text">目前名錄尚無物種資料。管理員可先在「管理功能 → 物種名錄」新增名錄，或直接輸入未知物種名稱保存。</p>}</div>}
           {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>新增第一筆物種觀察紀錄。</p><button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button></div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
-        {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>打卡功能將在後續階段接入時間、GPS 及離線保存。</p></div></div><div className="empty-panel"><h3>打卡功能尚未啟用</h3><p>目前不會產生正式打卡資料。</p></div></>}
+        {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>每次上下班分開記錄，可在同一天多次進出。</p></div><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button></div><div className="record-list attendance-list">{data.attendanceEvents.length ? [...data.attendanceEvents].sort((a,b) => b.recordedAt.localeCompare(a.recordedAt)).map(event => <div className="record-row" key={event.id}><div className="species-dot">◷</div><div className="record-info"><strong>{event.eventType === 'clock_in' ? '上班' : '下班'}</strong><small>{new Date(event.recordedAt).toLocaleString('zh-TW', { hour12: false })}{event.latitude !== null && event.longitude !== null ? `　·　${event.latitude.toFixed(6)}, ${event.longitude.toFixed(6)}（±${Math.round(event.accuracyM ?? 0)}m）` : '　·　未取得 GPS'}</small></div><span className="attendance-sync-status">{event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗'}</span></div>) : <div className="empty-panel"><h3>尚無打卡紀錄</h3><p>按上方按鈕開始記錄上下班時間。</p></div>}</div></>}
         {page === 'tracks' && <><div className="page-heading"><div><div className="eyebrow">GPS TRACKS</div><h1>GPS 軌跡</h1><p>GPS 軌跡將在後續階段接入 Android 原生背景定位。</p></div></div><div className="empty-panel"><h3>軌跡功能尚未啟用</h3><p>目前不會產生虛假的 GPS 軌跡資料。</p></div></>}
         {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步</h1><p>目前為本機資料測試階段，尚未連接雲端。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>尚未連接雲端</h2><p>案件及調查紀錄目前保存在此瀏覽器，後續會接入 SQLite 與 Supabase 手動同步。</p></div></>}
         {page === 'admin' && <><div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>管理功能</h1><p>管理員可維護本機物種名錄；正式多人權限與 Excel 活頁簿匯入仍待接入。</p></div></div><div className="admin-grid">{[['帳號管理','建立帳號、審核註冊及管理權限','♙'],['物種名錄管理','新增物種與分類資料、停用舊名錄','▦'],['棲地與行為選項','管理調查紀錄使用的選項','☷'],['跨案件統計','查看整體調查成果','▥'],['打卡異常查詢','檢查出差日期的打卡完整性','◷'],['儲存空間管理','查看本機與雲端資料容量','▣']].map(([title,desc,icon]) => <button className="admin-card" key={title} onClick={() => title === '棲地與行為選項' ? manageOptionMenu() : title === '物種名錄管理' ? setSpeciesManagerOpen(!speciesManagerOpen) : setNotice(title + '功能尚在開發中')}><span>{icon}</span><strong>{title}</strong><small>{desc}</small></button>)}</div>{speciesManagerOpen && <div className="form-panel species-manager"><h3>物種名錄管理（本機）</h3><div className="species-admin-grid"><label>中文名<input value={speciesDraft.commonName} onChange={e => setSpeciesDraft(prev => ({ ...prev, commonName: e.target.value }))} placeholder="例如：白頭翁"/></label><label>學名<input value={speciesDraft.scientificName} onChange={e => setSpeciesDraft(prev => ({ ...prev, scientificName: e.target.value }))} placeholder="學名"/></label><label>分類／綱<input value={speciesDraft.className} onChange={e => setSpeciesDraft(prev => ({ ...prev, className: e.target.value }))} placeholder="例如：鳥綱"/></label><label>目<input value={speciesDraft.orderName} onChange={e => setSpeciesDraft(prev => ({ ...prev, orderName: e.target.value }))} placeholder="例如：雀形目"/></label><label>科<input value={speciesDraft.family} onChange={e => setSpeciesDraft(prev => ({ ...prev, family: e.target.value }))} placeholder="例如：鵯科"/></label><label>屬<input value={speciesDraft.genus} onChange={e => setSpeciesDraft(prev => ({ ...prev, genus: e.target.value }))}/></label><label>種<input value={speciesDraft.speciesName} onChange={e => setSpeciesDraft(prev => ({ ...prev, speciesName: e.target.value }))}/></label></div><div className="form-actions"><button className="primary-button" onClick={addCatalogSpecies}>加入名錄</button></div><div className="species-manager-list">{data.speciesCatalog.length ? data.speciesCatalog.map(item => <div className="species-manager-row" key={item.id}><span><strong>{item.commonName}</strong><small>{[item.className,item.orderName,item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><button className="secondary-button" onClick={() => toggleCatalogSpecies(item)}>{item.isActive ? '停用' : '重新啟用'}</button></div>) : <p className="helper-text">尚未建立物種名錄。</p>}</div></div>}</>}
