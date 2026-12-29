@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -625,14 +625,13 @@ function App() {
     const defaultName = tracks.map(track => track.name).join('＋')
     const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
     if (name === null) return
-    setNotice('正在分批讀取兩條原始軌跡，請稍候。')
+    resetGpsPointAppendFailure()
+    setNotice('正在依實際記錄時間分批合併兩條軌跡，請稍候。')
     let mergedId = ''
     let mergedTrack: GpsTrack | undefined
     try {
-      const points = await loadAllGpsTrackPoints(tracks)
-      points.sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
-        a.trackId.localeCompare(b.trackId) || a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
-      if (!points.length) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
+      const totalPoints = tracks.reduce((sum, track) => sum + (gpsPointCounts.get(track.id) ?? 0), 0)
+      if (!totalPoints) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
       const now = new Date().toISOString()
       mergedId = createId()
       mergedTrack = {
@@ -647,22 +646,54 @@ function App() {
       }
       // Keep the destination hidden until every point batch has committed.
       await saveAppData({ ...data, gpsTracks: [mergedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
-      for (let offset = 0; offset < points.length; offset += 1000) {
-        const batch = points.slice(offset, offset + 1000).map((point, index) => ({
-          ...point, id: createId(), trackId: mergedId, sequenceNo: offset + index,
-        }))
-        await appendGpsTrackPoints(batch)
+      const states = tracks.map(track => ({
+        track,
+        after: null as { recordedAt: string; sequenceNo: number; id: string } | null,
+        points: [] as GpsTrackPoint[],
+        index: 0,
+      }))
+      const compare = (a: GpsTrackPoint, b: GpsTrackPoint) =>
+        a.recordedAt.localeCompare(b.recordedAt) ||
+        a.trackId.localeCompare(b.trackId) ||
+        a.sequenceNo - b.sequenceNo ||
+        a.id.localeCompare(b.id)
+      let written = 0
+      let outputBatch: GpsTrackPoint[] = []
+      while (true) {
+        for (const state of states) {
+          if (state.index >= state.points.length) {
+            state.points = await loadGpsTrackPointsAfterTime(state.track.id, state.after, 1000)
+            state.index = 0
+            if (state.points.length) {
+              const last = state.points[state.points.length - 1]
+              state.after = { recordedAt: last.recordedAt, sequenceNo: last.sequenceNo, id: last.id }
+            }
+          }
+        }
+        const available = states.filter(state => state.index < state.points.length)
+        if (!available.length) break
+        const nextState = available.reduce((best, state) =>
+          compare(state.points[state.index], best.points[best.index]) < 0 ? state : best,
+        )
+        const point = nextState.points[nextState.index++]
+        outputBatch.push({ ...point, id: createId(), trackId: mergedId, sequenceNo: written })
+        written += 1
+        if (outputBatch.length >= 1000) {
+          await appendGpsTrackPoints(outputBatch)
+          outputBatch = []
+        }
       }
+      if (outputBatch.length) await appendGpsTrackPoints(outputBatch)
       const completedTrack: GpsTrack = { ...mergedTrack, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
       await saveAppData({ ...data, gpsTracks: [completedTrack, ...data.gpsTracks] }, { preserveGpsPoints: true })
-      const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, points.length)
+      const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, written)
       gpsPointCountsRef.current = nextCounts
       setGpsPointCounts(nextCounts)
       setData(prev => ({ ...prev, gpsTracks: [completedTrack, ...prev.gpsTracks] }))
       setGpsPointRevision(revision => revision + 1)
       setSelectedTrackId(mergedId)
       setMergeTrackIds([])
-      setNotice('已建立合併後的新軌跡；原始軌跡完整保留')
+      setNotice(`已建立合併後的新軌跡（${written.toLocaleString('zh-TW')} 個座標）；原始軌跡完整保留`)
     } catch {
       if (mergedId) {
         try {
