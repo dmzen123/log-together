@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPoints, saveAppData, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -397,6 +397,10 @@ function App() {
         rolledBackCounts.set(trackId, Math.max(0, (rolledBackCounts.get(trackId) ?? 1) - 1))
         gpsPointCountsRef.current = rolledBackCounts
         setGpsPointCounts(rolledBackCounts)
+        gpsPointsByTrack.current.delete(trackId)
+        gpsRecentPointsByTrack.current.delete(trackId)
+        gpsBoundsByTrack.current.delete(trackId)
+        setSelectedTrackId('')
         gpsRecordingTrackIdRef.current = null
         setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(track => track.id === trackId ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() } : track) }))
         setNotice('GPS 座標連續保存失敗，已自動暫停軌跡；最後一筆未確認寫入的座標不計入記錄')
@@ -515,6 +519,7 @@ function App() {
   ).sort((a,b) => a.commonName.localeCompare(b.commonName, 'zh-TW'))
 
   async function startGpsTrack() {
+    resetGpsPointAppendFailure()
     if (!navigator.geolocation && !Capacitor.isNativePlatform()) { setNotice('此裝置不支援 GPS 定位，無法開始軌跡'); return }
     if (gpsStartPendingRef.current || activeTrack || resumableTrack) { setNotice('目前已有一條尚未完成的軌跡，請先繼續或結束它'); return }
     gpsStartPendingRef.current = true
@@ -553,6 +558,7 @@ function App() {
     setNotice('軌跡已暫停，已記錄的座標會保留')
   }
   function resumeGpsTrack(track: GpsTrack) {
+    resetGpsPointAppendFailure()
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
     gpsRecordingTrackIdRef.current = track.id
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
