@@ -280,7 +280,13 @@ function App() {
       }
       setData(prev => {
         if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
-        const current = prev.gpsTrackPoints.filter(item => item.trackId === trackId).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+        let current: GpsTrackPoint | undefined
+        for (let index = prev.gpsTrackPoints.length - 1; index >= 0; index -= 1) {
+          if (prev.gpsTrackPoints[index].trackId === trackId) {
+            current = prev.gpsTrackPoints[index]
+            break
+          }
+        }
         if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
         const nextSequence = current ? current.sequenceNo + 1 : 0
         return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
