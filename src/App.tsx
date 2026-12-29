@@ -81,22 +81,27 @@ function App() {
   async function recordAttendance() {
     if (checkinSubmitting) return
     setCheckinSubmitting(true)
-    const eventType = isCurrentlyCheckedIn ? 'clock_out' : 'clock_in'
-    const recordedAt = new Date().toISOString()
-    let position: { latitude: number; longitude: number; accuracyM: number } | null = null
-    if (navigator.geolocation) {
-      position = await new Promise(resolve => {
-        navigator.geolocation.getCurrentPosition(
-          value => resolve({ latitude: value.coords.latitude, longitude: value.coords.longitude, accuracyM: value.coords.accuracy }),
-          () => resolve(null),
-          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
-        )
-      })
+    try {
+      const eventType = isCurrentlyCheckedIn ? 'clock_out' : 'clock_in'
+      const recordedAt = new Date().toISOString()
+      let position: { latitude: number; longitude: number; accuracyM: number } | null = null
+      if (navigator.geolocation) {
+        position = await new Promise(resolve => {
+          navigator.geolocation.getCurrentPosition(
+            value => resolve({ latitude: value.coords.latitude, longitude: value.coords.longitude, accuracyM: value.coords.accuracy }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+          )
+        })
+      }
+      const event = { id: createId(), eventType, recordedAt, latitude: position?.latitude ?? null, longitude: position?.longitude ?? null, accuracyM: position?.accuracyM ?? null, syncStatus: 'pending' as const }
+      setData(prev => ({ ...prev, attendanceEvents: [event, ...prev.attendanceEvents] }))
+      setNotice(position ? (eventType === 'clock_in' ? '上班打卡完成，已記錄 GPS' : '下班打卡完成，已記錄 GPS') : (eventType === 'clock_in' ? '上班打卡完成（未取得 GPS 座標）' : '下班打卡完成（未取得 GPS 座標）'))
+    } catch {
+      setNotice('打卡處理失敗，沒有新增紀錄；請稍後再試')
+    } finally {
+      setCheckinSubmitting(false)
     }
-    const event = { id: createId(), eventType, recordedAt, latitude: position?.latitude ?? null, longitude: position?.longitude ?? null, accuracyM: position?.accuracyM ?? null, syncStatus: 'pending' as const }
-    setData(prev => ({ ...prev, attendanceEvents: [event, ...prev.attendanceEvents] }))
-    setNotice(position ? (eventType === 'clock_in' ? '上班打卡完成，已記錄 GPS' : '下班打卡完成，已記錄 GPS') : (eventType === 'clock_in' ? '上班打卡完成（未取得 GPS 座標）' : '下班打卡完成（未取得 GPS 座標）'))
-    setCheckinSubmitting(false)
   }
   function goToProject(project: Project) {
     setSelectedProjectId(project.id)
