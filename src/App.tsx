@@ -202,7 +202,7 @@ function App() {
       id: mergedId,
       name: name.trim() || defaultName,
       startedAt: tracks.map(track => track.startedAt).sort()[0],
-      endedAt: tracks.map(track => track.endedAt ?? track.startedAt).sort().at(-1) ?? now,
+      endedAt: [...tracks.map(track => track.endedAt ?? track.startedAt)].sort().slice(-1)[0] ?? now,
       status: 'completed',
       createdAt: now,
       updatedAt: now,
