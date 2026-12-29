@@ -83,3 +83,8 @@
 .track-point-list small{color:var(--muted,#68766b);text-align:right}
 @media(min-width:760px){.track-control-panel{flex-direction:row;align-items:center;justify-content:space-between}.track-control-panel>div:first-child{flex:1}}
 @media(max-width:520px){.track-row{align-items:flex-start}.track-row .row-actions{width:100%}.track-point-list>div{grid-template-columns:70px minmax(0,1fr);font-size:.78rem}.track-point-list small{grid-column:2;text-align:left}}
+
+
+.track-merge-panel{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;padding:13px 15px;border:1px solid #dce7d9;border-radius:12px;background:#f4f7f1;color:#526a53;font-size:12px}
+.track-merge-panel>div{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:520px){.track-merge-panel{align-items:flex-start}.track-merge-panel>div{width:100%}.track-merge-panel button{flex:1}}
