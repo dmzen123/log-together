@@ -329,16 +329,35 @@ async function readFromIndexedDB(): Promise<AppData | null> {
   }
 }
 
-async function writeToIndexedDB(data: AppData): Promise<void> {
+async function appendBrowserGpsChanges(points: GpsTrackPoint[]): Promise<void> {
+  if (points.length === 0) return
+  const db = await openBrowserDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
+      const store = transaction.objectStore(GPS_POINTS_STORE)
+      for (const point of points) store.add(point)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS points'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('GPS append transaction aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+async function writeToIndexedDB(data: AppData, preserveGpsPoints = false): Promise<void> {
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
       const workspaceSnapshot = { ...data, gpsTrackPoints: [] }
       transaction.objectStore(OBJECT_STORE).put(workspaceSnapshot, DATA_KEY)
-      const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
-      gpsStore.clear()
-      for (const point of data.gpsTrackPoints) gpsStore.put(point)
+      if (!preserveGpsPoints) {
+        const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
+        gpsStore.clear()
+        for (const point of data.gpsTrackPoints) gpsStore.put(point)
+      }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local data'))
       transaction.onabort = () => reject(transaction.error ?? new Error('Local write transaction aborted'))
@@ -1053,6 +1072,8 @@ export async function loadAppData(): Promise<AppData> {
   try {
     const saved = await readFromIndexedDB()
     if (saved) {
+      lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTracks: saved.gpsTracks, gpsTrackPoints: saved.gpsTrackPoints }
+      lastPersistedNonGpsReferences = getNonGpsReferences(saved)
       activeAdapter = 'indexeddb'
       return saved
     }
@@ -1061,6 +1082,8 @@ export async function loadAppData(): Promise<AppData> {
     const legacy = readLegacyLocalStorage()
     const initial = legacy ?? createEmptyAppData()
     await writeToIndexedDB(initial)
+    lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
+    lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'indexeddb'
     return initial
   } catch {
@@ -1073,6 +1096,19 @@ export async function loadAppData(): Promise<AppData> {
 export function saveAppData(data: AppData): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const write = appDataSaveQueue.then(async () => {
+    if (activeAdapter === 'indexeddb' && canAppendGpsOnly(data, sourceReferences)) {
+      const previous = lastPersistedNativeSnapshot
+      if (!previous) throw new Error('GPS append baseline is unavailable')
+      const newPoints = data.gpsTrackPoints.slice(previous.gpsTrackPoints.length)
+      await appendBrowserGpsChanges(newPoints)
+      lastPersistedNativeSnapshot = {
+        ...previous,
+        gpsTrackPoints: data.gpsTrackPoints,
+      }
+      lastPersistedNonGpsReferences = sourceReferences
+      return
+    }
+
     if (activeAdapter === 'sqlite' && canAppendGpsOnly(data, sourceReferences)) {
       // GPS callbacks append immutable points. Persist only the new GPS rows
       // without normalizing and deep-cloning the entire workspace each time.
@@ -1116,7 +1152,17 @@ export function saveAppData(data: AppData): Promise<void> {
     if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
     // If IndexedDB fails after initialization, surface the error rather than
     // silently writing to a second store that may be stale on the next launch.
-    await writeToIndexedDB(snapshot)
+    const previous = lastPersistedNativeSnapshot
+    const preserveGpsPoints = !!previous &&
+      data.gpsTracks === previous.gpsTracks &&
+      data.gpsTrackPoints === previous.gpsTrackPoints
+    await writeToIndexedDB(snapshot, preserveGpsPoints)
+    lastPersistedNativeSnapshot = {
+      ...snapshot,
+      gpsTracks: data.gpsTracks,
+      gpsTrackPoints: data.gpsTrackPoints,
+    }
+    lastPersistedNonGpsReferences = sourceReferences
   })
   // Keep later saves running even if one earlier write failed; return the
   // individual failure to its caller so the UI can still report it.
