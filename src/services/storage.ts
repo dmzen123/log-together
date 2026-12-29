@@ -14,6 +14,7 @@ export type Project = {
   zones: Zone[]
   members: string[]
   createdAt: string
+  archivedAt?: string
 }
 export type ObservationPhoto = {
   id: string
@@ -530,6 +531,7 @@ async function readNativeRelationalData(): Promise<AppData> {
     zones: zonesByProject.get(asString(row.id)) ?? [],
     members: membersByProject.get(asString(row.id)) ?? [],
     createdAt: asString(row.created_at),
+    ...(typeof row.archived_at === 'string' ? { archivedAt: row.archived_at } : {}),
   }))
 
   const records: SurveyRecord[] = recordRows.map(row => {
@@ -655,7 +657,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
       await nativeRun(
         `INSERT INTO projects
          (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'local-user', ?, ?, NULL)`,
+         VALUES (?, ?, ?, ?, ?, ?, 'local-user', ?, ?, ?)`,
         [
           project.id,
           project.name,
@@ -665,6 +667,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           project.status === '已完成' ? '已完成' : '進行中',
           project.createdAt || now,
           project.createdAt || now,
+          project.archivedAt ?? null,
         ],
       )
 
