@@ -615,7 +615,11 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     if (!point.id || !point.trackId || !Number.isSafeInteger(point.sequenceNo) || point.sequenceNo < 0 ||
       !Number.isFinite(point.latitude) || point.latitude < -90 || point.latitude > 90 ||
       !Number.isFinite(point.longitude) || point.longitude < -180 || point.longitude > 180 ||
-      !Number.isFinite(new Date(point.recordedAt).getTime())) {
+      !Number.isFinite(new Date(point.recordedAt).getTime()) ||
+      (point.altitudeM !== null && !Number.isFinite(point.altitudeM)) ||
+      (point.accuracyM !== null && (!Number.isFinite(point.accuracyM) || point.accuracyM < 0)) ||
+      (point.speedMps !== null && (!Number.isFinite(point.speedMps) || point.speedMps < 0)) ||
+      (point.headingDegrees !== null && (!Number.isFinite(point.headingDegrees) || point.headingDegrees < 0 || point.headingDegrees >= 360))) {
       throw new Error('GPS point batch contains invalid coordinates or metadata')
     }
     const key = point.trackId + ':' + point.sequenceNo
@@ -660,7 +664,17 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
       const store = transaction.objectStore(GPS_POINTS_STORE)
-      for (const point of points) store.add(point)
+      const sequenceIndex = store.index(GPS_TRACK_SEQUENCE_INDEX)
+      for (const point of points) {
+        const existing = sequenceIndex.getKey([point.trackId, point.sequenceNo])
+        existing.onsuccess = () => {
+          if (existing.result !== undefined) {
+            transaction.abort()
+            return
+          }
+          store.add(point)
+        }
+      }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS point batch'))
       transaction.onabort = () => reject(transaction.error ?? new Error('GPS point batch was rolled back'))
