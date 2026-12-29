@@ -398,6 +398,51 @@ export async function loadGpsTrackPoints(
   }
 }
 
+/** Read only the newest persisted point for a track; used when resuming a recording. */
+export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPoint | null> {
+  if (!trackId) return null
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery(
+      'SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY sequence_no DESC LIMIT 1',
+      [trackId],
+    )
+    const row = rows[0]
+    if (!row) return null
+    return {
+      id: asString(row.id),
+      trackId: asString(row.track_id),
+      sequenceNo: asNumber(row.sequence_no),
+      recordedAt: asString(row.recorded_at),
+      latitude: asNumber(row.latitude),
+      longitude: asNumber(row.longitude),
+      altitudeM: typeof row.altitude_m === 'number' ? row.altitude_m : null,
+      accuracyM: typeof row.accuracy_m === 'number' ? row.accuracy_m : null,
+      speedMps: typeof row.speed_mps === 'number' ? row.speed_mps : null,
+      headingDegrees: typeof row.heading_degrees === 'number' ? row.heading_degrees : null,
+    }
+  }
+  const db = await openBrowserDatabase()
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readonly')
+      const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
+      const request = transaction.objectStore(GPS_POINTS_STORE)
+        .index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range, 'prev')
+      let result: GpsTrackPoint | null = null
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (cursor) result = cursor.value as GpsTrackPoint
+      }
+      transaction.oncomplete = () => resolve(result)
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to load latest GPS point'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Latest GPS point read aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
