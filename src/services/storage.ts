@@ -821,11 +821,14 @@ export async function loadAllGpsTrackPoints(tracks: GpsTrack[]): Promise<GpsTrac
   const pageSize = 5000
   for (const track of tracks) {
     let afterSequenceNo = -1
+    let afterPointId = ''
     while (true) {
-      const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize)
+      const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, pageSize, afterPointId)
       result.push(...page)
       if (page.length < pageSize) break
-      afterSequenceNo = page[page.length - 1].sequenceNo
+      const last = page[page.length - 1]
+      afterSequenceNo = last.sequenceNo
+      afterPointId = last.id
     }
   }
   return result
