@@ -250,6 +250,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_photos_observation ON observation_photos(observation_id)',
   'CREATE INDEX IF NOT EXISTS idx_tracks_started ON gps_tracks(started_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_track_points_track_sequence ON gps_track_points(track_id, sequence_no)',
+  'CREATE INDEX IF NOT EXISTS idx_track_points_track_recorded ON gps_track_points(track_id, recorded_at, sequence_no, id)',
   'CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance_events(user_id, recorded_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_attendance_sync ON attendance_events(sync_status, recorded_at)',
   'CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)',
