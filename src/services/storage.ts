@@ -1467,7 +1467,7 @@ export async function loadAppData(options: { includeGpsTrackPoints?: boolean } =
     setPersistedGpsPointBaseline(initial)
     lastPersistedNonGpsReferences = getNonGpsReferences(initial)
     activeAdapter = 'sqlite'
-    return initial
+    return includeGpsTrackPoints ? initial : { ...initial, gpsTrackPoints: [] }
   }
 
   // Use localStorage only on browsers where IndexedDB is genuinely unavailable.
@@ -1496,7 +1496,7 @@ export async function loadAppData(options: { includeGpsTrackPoints?: boolean } =
   setPersistedGpsPointBaseline(initial)
   lastPersistedNonGpsReferences = getNonGpsReferences(initial)
   activeAdapter = 'indexeddb'
-  return initial
+  return includeGpsTrackPoints ? initial : { ...initial, gpsTrackPoints: [] }
 }
 
 export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean } = {}): Promise<void> {
