@@ -20,3 +20,27 @@
 /* Species catalogue and taxonomy picker */
 .species-input-row{display:flex;gap:7px;align-items:stretch}.species-input-row input{min-width:0;flex:1}.species-input-row button{white-space:nowrap;padding:8px 12px;font-size:10px}.species-picker-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}.species-picker-heading h3{margin:0}.species-filter-grid,.species-admin-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}.species-filter-grid label,.species-admin-grid label{display:grid;gap:6px;font-size:11px;color:#657362}.species-filter-grid select,.species-admin-grid input{width:100%;min-width:0;border:1px solid #dfe5da;border-radius:8px;padding:9px;background:white;color:#334436}.species-picker-list,.species-manager-list{display:grid;gap:6px;margin-top:13px;max-height:300px;overflow:auto}.species-choice,.species-manager-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid #e7eade;border-radius:8px;background:#fffef9;text-align:left;color:#3b5940}.species-choice span,.species-manager-row span{display:grid;gap:4px;min-width:0}.species-choice strong,.species-manager-row strong{font-size:12px}.species-choice small,.species-manager-row small{font-size:9px;color:#899487}.species-choice b{font-size:10px;color:#527253;white-space:nowrap}.species-manager-row button{flex:none}.species-admin-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.species-manager .form-actions{margin-bottom:12px}
 @media(max-width:650px){.species-filter-grid{grid-template-columns:1fr}.species-admin-grid{grid-template-columns:1fr 1fr}.species-input-row button{padding:7px 9px}}
+
+
+.unknown-species-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid #d9c99b;
+  border-radius: 9px;
+  background: #fbf7e9;
+}
+
+.unknown-species-confirm small {
+  color: #705d2b;
+}
+
+@media (max-width: 560px) {
+  .unknown-species-confirm {
+    align-items: flex-start;
+  }
+}
