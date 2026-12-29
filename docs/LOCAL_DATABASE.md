@@ -15,6 +15,16 @@
 - `src/services/storage.ts`: selects IndexedDB in browser builds and the native SQLCipher plugin in Capacitor native builds. On native, it migrates the old `AppData` snapshot into normalized tables and thereafter reads/writes projects, members, zones, observations, history, and selectable options relationally.
 - `app_state` remains a deliberate recovery snapshot of the prototype UI state. It is updated in the same transaction as relational writes and is not used as the normal read source after the one-time migration marker is set.
 
+## GPS large-track storage and read strategy
+
+- GPS points are stored independently from workspace metadata: IndexedDB uses the `gps_track_points` store; native SQLite uses the relational `gps_track_points` table.
+- Normal app startup loads track metadata and point counts, not every coordinate. IndexedDB counts use a cursor without materializing a full point array; native SQLite uses `GROUP BY track_id`.
+- Track pages use keyset pagination by `(track_id, sequence_no)`, not repeated `OFFSET` scans. Resume reads only the last point for that track.
+- Opening one track reads its pages and retains only a bounded map sample (about 2,500 vertices), the latest eight points, and bounds calculated across every point. The map sample is display-only; it never replaces stored coordinates.
+- New GPS points are appended in a serialized storage queue. A permanent write failure blocks later queued points and pauses recording rather than silently continuing with an uncertain sequence.
+- Merge reads each source track in recorded-time order through a dedicated compound index and performs a bounded two-way merge. The destination remains hidden until all point batches commit; failure cleanup removes only incomplete destination points. Source tracks are never modified.
+- GPX/KML export and JSON backup stream keyset pages and include every stored coordinate. Backup restore explicitly replaces the GPS point store with the validated complete backup; ordinary metadata saves preserve the independent point store.
+- Cloud/manual synchronization is not enabled in this build. The `sync_queue` and conflict tables are schema foundations only; no current sync workflow reads or writes GPS points. Future sync must use full-fidelity paged reads, never the map sample.
 ## Native dependency installation milestone
 
 The native plugin must be added to the local project and synced into the Android platform before a device build can use the native adapter:
