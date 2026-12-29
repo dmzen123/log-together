@@ -15,6 +15,14 @@ export type Project = {
   members: string[]
   createdAt: string
 }
+export type ObservationPhoto = {
+  id: string
+  observationId: string
+  localUri: string
+  mimeType: string
+  fileSizeBytes: number
+  createdAt: string
+}
 export type SurveyRecord = {
   id: string
   projectId: string
@@ -91,6 +99,7 @@ export type AppData = {
   version: 3
   projects: Project[]
   records: SurveyRecord[]
+  photos: ObservationPhoto[]
   recordHistory: RecordHistory[]
   attendanceEvents: AttendanceEvent[]
   gpsTracks: GpsTrack[]
@@ -168,6 +177,7 @@ const defaultData: AppData = {
   version: 3,
   projects: [],
   records: [],
+  photos: [],
   recordHistory: [],
   attendanceEvents: [],
   gpsTracks: [],
@@ -195,6 +205,7 @@ function normalizeAppData(value: unknown): AppData {
     version: 3,
     projects: parsed.projects,
     records,
+    photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
     gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks : [],
@@ -437,6 +448,7 @@ async function readNativeRelationalData(): Promise<AppData> {
     'project_members',
     'zones',
     'observations',
+    'observation_photos',
     'observation_history',
     'habitat_options',
     'behavior_options',
@@ -479,6 +491,7 @@ async function readNativeRelationalData(): Promise<AppData> {
     WHERE pm.removed_at IS NULL
     ORDER BY pm.project_id, pm.sort_order, pm.user_id`)
   const recordRows = await nativeQuery('SELECT * FROM observations ORDER BY created_at DESC, id')
+  const photoRows = await nativeQuery('SELECT * FROM observation_photos ORDER BY created_at, id')
   const historyRows = await nativeQuery('SELECT * FROM observation_history ORDER BY changed_at DESC, id')
   const habitatRows = await nativeQuery('SELECT label FROM habitat_options WHERE is_active = 1 ORDER BY sort_order, id')
   const behaviorRows = await nativeQuery('SELECT label FROM behavior_options WHERE is_active = 1 ORDER BY sort_order, id')
@@ -556,6 +569,14 @@ async function readNativeRelationalData(): Promise<AppData> {
     version: 3,
     projects,
     records,
+    photos: photoRows.map(row => ({
+      id: asString(row.id),
+      observationId: asString(row.observation_id),
+      localUri: asString(row.local_uri),
+      mimeType: asString(row.mime_type),
+      fileSizeBytes: asNumber(row.file_size_bytes),
+      createdAt: asString(row.created_at),
+    })),
     recordHistory,
     attendanceEvents: attendanceRows.map(row => ({
       id: asString(row.id),
@@ -756,6 +777,16 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
     }
 
     const recordIds = new Set(normalized.records.map(record => record.id))
+    for (const photo of normalized.photos) {
+      if (!normalized.records.some(record => record.id === photo.observationId)) continue
+      await nativeRun(
+        `INSERT INTO observation_photos
+         (id, observation_id, local_uri, remote_object_key, mime_type, file_size_bytes, created_at, sync_status)
+         VALUES (?, ?, ?, NULL, ?, ?, ?, 'pending')`,
+        [photo.id, photo.observationId, photo.localUri, photo.mimeType, photo.fileSizeBytes, photo.createdAt || now],
+      )
+    }
+
     for (const history of normalized.recordHistory) {
       if (!recordIds.has(history.recordId)) continue
       await nativeRun(
