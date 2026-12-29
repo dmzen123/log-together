@@ -153,3 +153,13 @@
 .record-photo-item img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 9px; background: #e9eee8; }
 .record-photo-item button { position: absolute; top: 5px; right: 5px; width: 27px; height: 27px; border: 0; border-radius: 50%; color: white; background: rgba(30, 40, 32, .78); font-size: 19px; cursor: pointer; }
 .record-photo-item small { text-align: center; }
+
+
+/* Local full-backup controls */
+.backup-summary{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0;padding:14px 16px;background:#f3f5ef;border:1px solid #e1e7dc;border-radius:12px}
+.backup-summary span{color:#5d6b5c;font-size:13px}
+.backup-summary strong{color:#244b32;margin-left:4px}
+.backup-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.backup-import-label{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.backup-import-label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.backup-warning{margin:16px 0 0;color:#8a5b32;font-size:13px;line-height:1.6}
