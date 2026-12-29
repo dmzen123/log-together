@@ -36,6 +36,7 @@ function App() {
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [selectedTrackId, setSelectedTrackId] = useState('')
   const [mergeTrackIds, setMergeTrackIds] = useState<string[]>([])
+  const [adminStatsOpen, setAdminStatsOpen] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const [isAdmin, setIsAdmin] = useState(false)
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -81,7 +82,20 @@ function App() {
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
   const visibleNav = nav.filter(item => !item.admin || isAdmin)
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
-  const recordCount = records.filter(r => !r.deletedAt).length
+  const activeRecords = records.filter(r => !r.deletedAt)
+  const recordCount = activeRecords.length
+  const uniqueSpeciesCount = new Set(activeRecords.map(record => record.species.trim()).filter(Boolean)).size
+  const speciesTotals = Object.entries(activeRecords.reduce<Record<string, number>>((totals, record) => {
+    const species = record.species.trim() || '未命名物種'
+    totals[species] = (totals[species] ?? 0) + (Number.isFinite(record.count) && record.count > 0 ? record.count : 0)
+    return totals
+  }, {})).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW')).slice(0, 8)
+  const projectRecordTotals = projects.map(project => ({
+    id: project.id,
+    name: project.name,
+    count: activeRecords.filter(record => record.projectId === project.id).length,
+  })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-TW'))
+  const projectsWithRecords = projectRecordTotals.filter(project => project.count > 0).length
   const pendingCount = 0
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
