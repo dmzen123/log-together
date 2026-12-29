@@ -313,7 +313,7 @@ function App() {
         return [date.toLocaleDateString('zh-TW'), date.toLocaleTimeString('zh-TW', { hour12: false }), event.eventType === 'clock_in' ? '上班' : '下班', event.latitude ?? '', event.longitude ?? '', event.accuracyM ?? '', event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗']
       }),
     ]
-    const csv = '\\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\\r\\n')
+    const csv = '\uFEFF' + rows.map(row => row.map(value => escapeCell(value)).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
