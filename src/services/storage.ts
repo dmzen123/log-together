@@ -597,16 +597,15 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
  * Append a committed GPS batch without requiring the UI to retain the full
  * history in memory. Duplicate IDs or (track, sequence) pairs abort the batch.
  */
-let gpsPointAppendQueue: Promise<void> = Promise.resolve()
 let gpsPointAppendFailure: unknown = null
 
-export function resetGpsPointAppendFailure(): void {
+export async function resetGpsPointAppendFailure(): Promise<void> {
+  await appDataSaveQueue
   gpsPointAppendFailure = null
 }
 
 async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
   if (!points.length) return
-  await appDataSaveQueue
   const seen = new Set<string>()
   for (const point of points) {
     if (!point.id || !point.trackId || !Number.isSafeInteger(point.sequenceNo) || point.sequenceNo < 0 ||
@@ -670,8 +669,9 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
 export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
+  if (!points.length) return Promise.resolve()
   if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
-  const write = gpsPointAppendQueue.then(async () => {
+  const write = appDataSaveQueue.then(async () => {
     if (gpsPointAppendFailure) throw gpsPointAppendFailure
     let lastError: unknown
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -686,13 +686,14 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
     gpsPointAppendFailure = lastError
     throw lastError
   })
-  gpsPointAppendQueue = write.catch(() => undefined)
+  appDataSaveQueue = write.catch(() => undefined)
   return write
 }
 
 /** Remove only a partially-created destination track during a failed merge rollback. */
 export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
   if (!trackId) return
+  await appDataSaveQueue
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
     await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
