@@ -82,7 +82,7 @@ function App() {
     if (checkinSubmitting) return
     setCheckinSubmitting(true)
     try {
-      const eventType = isCurrentlyCheckedIn ? 'clock_out' : 'clock_in'
+      const eventType: 'clock_in' | 'clock_out' = isCurrentlyCheckedIn ? 'clock_out' : 'clock_in'
       const recordedAt = new Date().toISOString()
       let position: { latitude: number; longitude: number; accuracyM: number } | null = null
       if (navigator.geolocation) {
@@ -241,7 +241,7 @@ function App() {
       setData(prev => ({ ...prev, records: [record, ...prev.records] }))
       setNotice('調查紀錄已保存到此瀏覽器')
       // 新增紀錄後留在同一個分區，準備輸入下一筆；日期與時間重新讀取。
-        setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
+        setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, altitudeM: null, direction: '', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
     }
     return true
   }
