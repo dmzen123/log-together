@@ -539,7 +539,7 @@ function App() {
   ).sort((a,b) => a.commonName.localeCompare(b.commonName, 'zh-TW'))
 
   async function startGpsTrack() {
-    resetGpsPointAppendFailure()
+    await resetGpsPointAppendFailure()
     if (!navigator.geolocation && !Capacitor.isNativePlatform()) { setNotice('此裝置不支援 GPS 定位，無法開始軌跡'); return }
     if (gpsStartPendingRef.current || activeTrack || resumableTrack) { setNotice('目前已有一條尚未完成的軌跡，請先繼續或結束它'); return }
     gpsStartPendingRef.current = true
@@ -577,9 +577,9 @@ function App() {
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'paused' as const, updatedAt: now } : item) }))
     setNotice('軌跡已暫停，已記錄的座標會保留')
   }
-  function resumeGpsTrack(track: GpsTrack) {
+  async function resumeGpsTrack(track: GpsTrack) {
     if (activeTrack) { setNotice('目前已有另一條軌跡正在記錄'); return }
-    resetGpsPointAppendFailure()
+    await resetGpsPointAppendFailure()
     gpsRecordingTrackIdRef.current = track.id
     setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.map(item => item.id === track.id ? { ...item, status: 'recording' as const, updatedAt: new Date().toISOString() } : item) }))
     setSelectedTrackId(track.id)
@@ -625,7 +625,7 @@ function App() {
     const defaultName = tracks.map(track => track.name).join('＋')
     const name = window.prompt('請輸入合併後的新軌跡名稱', defaultName)
     if (name === null) return
-    resetGpsPointAppendFailure()
+    await resetGpsPointAppendFailure()
     setNotice('正在依實際記錄時間分批合併兩條軌跡，請稍候。')
     let mergedId = ''
     let mergedTrack: GpsTrack | undefined
@@ -867,7 +867,7 @@ function App() {
         loadAppData({ includeGpsTrackPoints: false }),
         loadGpsTrackPointCounts(),
       ])
-      resetGpsPointAppendFailure()
+      await resetGpsPointAppendFailure()
       gpsPointCountsRef.current = restoredCounts
       gpsPointsByTrack.current = new Map()
       gpsRecentPointsByTrack.current = new Map()
