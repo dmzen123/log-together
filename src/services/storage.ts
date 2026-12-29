@@ -21,6 +21,9 @@ export type SurveyRecord = {
   zoneId: string
   species: string
   count: number
+  latitude?: number | null
+  longitude?: number | null
+  gpsAccuracyM?: number | null
   surveyDate: string
   surveyTime: string
   habitat: string
@@ -453,6 +456,9 @@ async function readNativeRelationalData(): Promise<AppData> {
       zoneId: asString(row.zone_id),
       species: asString(row.species_name_snapshot),
       count: asNumber(row.count_value, 1),
+      latitude: typeof row.latitude === 'number' ? row.latitude : null,
+      longitude: typeof row.longitude === 'number' ? row.longitude : null,
+      gpsAccuracyM: typeof row.gps_accuracy_m === 'number' ? row.gps_accuracy_m : null,
       surveyDate: observedAt.slice(0, 10),
       surveyTime: observedAt.slice(11, 16),
       habitat: asString(row.habitat_value),
@@ -575,7 +581,7 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           gps_accuracy_m, altitude_m, direction, habitat_value, behavior_value,
           notes, created_at, updated_at, deleted_at)
          VALUES (?, ?, ?, 'local-user', '目前使用者', NULL, ?, '', ?, 0, ?,
-                 NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+                 ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
         [
           record.id,
           record.projectId,
@@ -583,6 +589,9 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           record.species,
           record.count,
           observedAt,
+          record.latitude ?? null,
+          record.longitude ?? null,
+          record.gpsAccuracyM ?? null,
           record.habitat,
           record.behavior,
           record.notes,
