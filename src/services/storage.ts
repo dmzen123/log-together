@@ -1097,30 +1097,33 @@ export async function loadAppData(): Promise<AppData> {
     return initial
   }
 
-  try {
-    const saved = await readFromIndexedDB()
-    if (saved) {
-      lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTracks: saved.gpsTracks, gpsTrackPoints: saved.gpsTrackPoints }
-      setPersistedGpsPointBaseline(saved)
-      lastPersistedNonGpsReferences = getNonGpsReferences(saved)
-      activeAdapter = 'indexeddb'
-      return saved
-    }
-
-    // One-time browser migration. The original localStorage key is retained.
-    const legacy = readLegacyLocalStorage()
-    const initial = legacy ?? createEmptyAppData()
-    await writeToIndexedDB(initial)
-    lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
-    setPersistedGpsPointBaseline(initial)
-    lastPersistedNonGpsReferences = getNonGpsReferences(initial)
-    activeAdapter = 'indexeddb'
-    return initial
-  } catch {
-    // A browser session uses one adapter only; never create divergent copies.
+  // Use localStorage only on browsers where IndexedDB is genuinely unavailable.
+  // If an existing IndexedDB database fails to open or read, surface the error
+  // instead of silently showing a stale localStorage copy that could be mistaken
+  // for the current workspace.
+  if (typeof indexedDB === 'undefined') {
     activeAdapter = 'localstorage'
     return readLegacyLocalStorage() ?? createEmptyAppData()
   }
+
+  const saved = await readFromIndexedDB()
+  if (saved) {
+    lastPersistedNativeSnapshot = { ...structuredClone(saved), gpsTracks: saved.gpsTracks, gpsTrackPoints: saved.gpsTrackPoints }
+    setPersistedGpsPointBaseline(saved)
+    lastPersistedNonGpsReferences = getNonGpsReferences(saved)
+    activeAdapter = 'indexeddb'
+    return saved
+  }
+
+  // One-time browser migration. The original localStorage key is retained.
+  const legacy = readLegacyLocalStorage()
+  const initial = legacy ?? createEmptyAppData()
+  await writeToIndexedDB(initial)
+  lastPersistedNativeSnapshot = { ...structuredClone(initial), gpsTracks: initial.gpsTracks, gpsTrackPoints: initial.gpsTrackPoints }
+  setPersistedGpsPointBaseline(initial)
+  lastPersistedNonGpsReferences = getNonGpsReferences(initial)
+  activeAdapter = 'indexeddb'
+  return initial
 }
 
 export function saveAppData(data: AppData): Promise<void> {
