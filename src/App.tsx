@@ -227,7 +227,7 @@ function App() {
   function showRecordHistory(record: SurveyRecord) {
     const history = data.recordHistory.filter(item => item.recordId === record.id).sort((a,b) => b.changedAt.localeCompare(a.changedAt))
     if (!history.length) { setNotice('這筆紀錄目前沒有修改歷史'); return }
-    const lines = history.map((item, index) => `${index + 1}. ${new Date(item.changedAt).toLocaleString('zh-TW')}\n修改前：${item.before.species} × ${item.before.count}；${item.before.surveyDate} ${item.before.surveyTime}；棲地：${item.before.habitat || '未填'}；行為：${item.before.behavior || '未填'}；備註：${item.before.notes || '無'}\n修改後：${item.after.species} × ${item.after.count}；${item.after.surveyDate} ${item.after.surveyTime}；棲地：${item.after.habitat || '未填'}；行為：${item.after.behavior || '未填'}；備註：${item.after.notes || '無'}`).join('\n\n')
+    const lines = history.map((item, index) => `${index + 1}. ${new Date(item.changedAt).toLocaleString('zh-TW')}\n修改前：${item.before.species} × ${item.before.count}；${item.before.surveyDate} ${item.before.surveyTime}；棲地：${item.before.habitat || '未填'}；行為：${item.before.behavior || '未填'}；飛行海拔：${item.before.altitudeM ?? '未填'}；飛行方向：${item.before.direction || '未填'}；備註：${item.before.notes || '無'}\n修改後：${item.after.species} × ${item.after.count}；${item.after.surveyDate} ${item.after.surveyTime}；棲地：${item.after.habitat || '未填'}；行為：${item.after.behavior || '未填'}；飛行海拔：${item.after.altitudeM ?? '未填'}；飛行方向：${item.after.direction || '未填'}；備註：${item.after.notes || '無'}`).join('\n\n')
     window.alert(`「${record.species}」修改歷史\n\n${lines}`)
   }
   function manageMembers(project: Project) {
