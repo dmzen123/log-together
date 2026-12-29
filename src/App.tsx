@@ -65,27 +65,6 @@ function App() {
     saveAppData(data).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady, dataLoadFailed])
 
-  useEffect(() => {
-    if (!dataReady || !activeTrack) return
-    if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，軌跡暫停採集'); return }
-    const watchId = navigator.geolocation.watchPosition(position => {
-      const point = {
-        id: createId(), trackId: activeTrack.id, sequenceNo: 0, recordedAt: new Date(position.timestamp).toISOString(),
-        latitude: position.coords.latitude, longitude: position.coords.longitude,
-        altitudeM: position.coords.altitude, accuracyM: position.coords.accuracy,
-        speedMps: position.coords.speed, headingDegrees: position.coords.heading,
-      }
-      setData(prev => {
-        const current = prev.gpsTrackPoints.filter(item => item.trackId === activeTrack.id).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
-        if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
-        const nextSequence = current ? current.sequenceNo + 1 : 0
-        return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
-      })
-    }, error => {
-      setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
-    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
-    return () => navigator.geolocation.clearWatch(watchId)
-  }, [dataReady, activeTrack?.id])
   const projects = data.projects
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
@@ -107,6 +86,27 @@ function App() {
     const y = 92 - ((point.latitude - minLat) / (maxLat - minLat || 1)) * 84
     return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
   }).join(' ') : ''
+  useEffect(() => {
+    if (!dataReady || !activeTrack) return
+    if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，軌跡暫停採集'); return }
+    const watchId = navigator.geolocation.watchPosition(position => {
+      const point = {
+        id: createId(), trackId: activeTrack.id, sequenceNo: 0, recordedAt: new Date(position.timestamp).toISOString(),
+        latitude: position.coords.latitude, longitude: position.coords.longitude,
+        altitudeM: position.coords.altitude, accuracyM: position.coords.accuracy,
+        speedMps: position.coords.speed, headingDegrees: position.coords.heading,
+      }
+      setData(prev => {
+        const current = prev.gpsTrackPoints.filter(item => item.trackId === activeTrack.id).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+        if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
+        const nextSequence = current ? current.sequenceNo + 1 : 0
+        return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
+      })
+    }, error => {
+      setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
+    return () => navigator.geolocation.clearWatch(watchId)
+  }, [dataReady, activeTrack?.id])
   const knownSpecies = [...new Set([
     ...records.filter(r => !r.deletedAt).map(r => r.species),
     ...data.speciesCatalog.filter(item => item.isActive).flatMap(item => [item.commonName, item.scientificName].filter(Boolean)),
