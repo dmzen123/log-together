@@ -62,7 +62,7 @@ function App() {
   const pendingCount = 0
   const knownSpecies = [...new Set([
     ...records.filter(r => !r.deletedAt).map(r => r.species),
-    ...data.speciesCatalog.filter(item => item.isActive).map(item => item.commonName),
+    ...data.speciesCatalog.filter(item => item.isActive).flatMap(item => [item.commonName, item.scientificName].filter(Boolean)),
   ])].sort((a, b) => a.localeCompare(b, 'zh-TW'))
   const activeCatalog = data.speciesCatalog.filter(item => item.isActive)
   const catalogClasses = [...new Set(activeCatalog.map(item => item.className).filter(Boolean))].sort()
