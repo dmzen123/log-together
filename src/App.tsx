@@ -664,6 +664,7 @@ function App() {
         after: null as { recordedAt: string; sequenceNo: number; id: string } | null,
         points: [] as GpsTrackPoint[],
         index: 0,
+        done: false,
       }))
       const compare = (a: GpsTrackPoint, b: GpsTrackPoint) =>
         a.recordedAt.localeCompare(b.recordedAt) ||
@@ -674,13 +675,14 @@ function App() {
       let outputBatch: GpsTrackPoint[] = []
       while (true) {
         for (const state of states) {
-          if (state.index >= state.points.length) {
+          if (state.index >= state.points.length && !state.done) {
             state.points = await loadGpsTrackPointsAfterTime(state.track.id, state.after, 1000)
             state.index = 0
             if (state.points.length) {
               const last = state.points[state.points.length - 1]
               state.after = { recordedAt: last.recordedAt, sequenceNo: last.sequenceNo, id: last.id }
-            }
+              if (state.points.length < 1000) state.done = true
+            } else state.done = true
           }
         }
         const available = states.filter(state => state.index < state.points.length)
