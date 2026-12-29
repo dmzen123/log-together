@@ -752,24 +752,53 @@ function App() {
     }
   }
   async function exportLocalBackup() {
-    setNotice('正在分批讀取完整 GPS 軌跡並建立備份，請勿關閉程式。')
+    const backupData = structuredClone({ ...data, gpsTrackPoints: [] })
+    setNotice('正在逐批讀取所有 GPS 座標並建立完整備份，請勿關閉程式。')
     try {
-      const completePoints = await loadAllGpsTrackPoints(data.gpsTracks)
+      const cutoffs = await Promise.all(backupData.gpsTracks.map(track => loadGpsTrackLastPoint(track.id)))
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const backup = {
-        format: 'LOG_TOGETHER_LOCAL_BACKUP',
-        formatVersion: 1,
-        exportedAt: new Date().toISOString(),
-        appData: { ...data, gpsTrackPoints: completePoints },
+      const exportedAt = new Date().toISOString()
+      const serializedAppData = JSON.stringify(backupData)
+      const gpsField = '"gpsTrackPoints":[]'
+      const gpsFieldIndex = serializedAppData.lastIndexOf(gpsField)
+      if (gpsFieldIndex < 0) throw new Error('GPS backup field is missing')
+      const prefix = serializedAppData.slice(0, gpsFieldIndex) + '"gpsTrackPoints":['
+      const suffix = serializedAppData.slice(gpsFieldIndex + gpsField.length)
+      const parts: BlobPart[] = [
+        `{"format":"LOG_TOGETHER_LOCAL_BACKUP","formatVersion":1,"exportedAt":${JSON.stringify(exportedAt)},"appData":${prefix}`,
+      ]
+      let firstPoint = true
+      let exportedPointCount = 0
+      const tracks = [...backupData.gpsTracks].sort((a, b) => a.id.localeCompare(b.id))
+      for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
+        const track = tracks[trackIndex]
+        const cutoff = cutoffs[backupData.gpsTracks.findIndex(item => item.id === track.id)]
+        if (!cutoff) continue
+        let afterSequenceNo = -1
+        while (afterSequenceNo < cutoff.sequenceNo) {
+          const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, 2000)
+          if (!page.length) break
+          const included = page.filter(point => point.sequenceNo <= cutoff.sequenceNo)
+          if (included.length) {
+            const chunk = included.map(point => JSON.stringify(point)).join(',')
+            parts.push((firstPoint ? '' : ',') + chunk)
+            firstPoint = false
+            exportedPointCount += included.length
+          }
+          const last = page[page.length - 1]
+          if (last.sequenceNo > cutoff.sequenceNo || page.length < 2000) break
+          afterSequenceNo = last.sequenceNo
+        }
       }
-      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json;charset=utf-8' })
+      parts.push(']' + suffix + '}')
+      const blob = new Blob(parts, { type: 'application/json;charset=utf-8' })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
       link.download = `LOG_TOGETHER_本機完整備份_${timestamp}.json`
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setNotice(`本機完整備份已匯出，包含 ${completePoints.length.toLocaleString('zh-TW')} 個 GPS 座標；請將備份檔另存到安全位置`)
+      setNotice(`本機完整備份已匯出，包含 ${exportedPointCount.toLocaleString('zh-TW')} 個 GPS 座標；請將備份檔另存到安全位置`)
     } catch {
       setNotice('完整備份未完成；原始資料仍保留在本機，請稍後重試')
     }
