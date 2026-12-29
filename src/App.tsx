@@ -76,6 +76,7 @@ function App() {
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
   const activeTrack = data.gpsTracks.find(track => track.status === 'recording')
+  const activeTrackId = activeTrack?.id
   const resumableTrack = data.gpsTracks.find(track => track.status === 'paused')
   const selectedTrack = data.gpsTracks.find(track => track.id === selectedTrackId && track.status !== 'deleted')
   const selectedTrackPoints = selectedTrack ? data.gpsTrackPoints.filter(point => point.trackId === selectedTrack.id).sort((a, b) => a.sequenceNo - b.sequenceNo) : []
@@ -87,17 +88,19 @@ function App() {
     return `${index ? 'L' : 'M'} ${x.toFixed(2)} ${y.toFixed(2)}`
   }).join(' ') : ''
   useEffect(() => {
-    if (!dataReady || !activeTrack) return
+    if (!dataReady || !activeTrackId) return
     if (!navigator.geolocation) { setNotice('此裝置不支援 GPS 定位，軌跡暫停採集'); return }
+    const trackId = activeTrackId
     const watchId = navigator.geolocation.watchPosition(position => {
       const point = {
-        id: createId(), trackId: activeTrack.id, sequenceNo: 0, recordedAt: new Date(position.timestamp).toISOString(),
+        id: createId(), trackId, sequenceNo: 0, recordedAt: new Date(position.timestamp).toISOString(),
         latitude: position.coords.latitude, longitude: position.coords.longitude,
         altitudeM: position.coords.altitude, accuracyM: position.coords.accuracy,
         speedMps: position.coords.speed, headingDegrees: position.coords.heading,
       }
       setData(prev => {
-        const current = prev.gpsTrackPoints.filter(item => item.trackId === activeTrack.id).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+        if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
+        const current = prev.gpsTrackPoints.filter(item => item.trackId === trackId).sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
         if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
         const nextSequence = current ? current.sequenceNo + 1 : 0
         return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
@@ -106,7 +109,7 @@ function App() {
       setNotice(error.code === error.PERMISSION_DENIED ? 'GPS 定位權限遭拒，軌跡仍保持記錄中但沒有新增座標' : '目前無法取得 GPS 座標，請確認定位服務是否開啟')
     }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 })
     return () => navigator.geolocation.clearWatch(watchId)
-  }, [dataReady, activeTrack?.id])
+  }, [dataReady, activeTrackId])
   const knownSpecies = [...new Set([
     ...records.filter(r => !r.deletedAt).map(r => r.species),
     ...data.speciesCatalog.filter(item => item.isActive).flatMap(item => [item.commonName, item.scientificName].filter(Boolean)),
