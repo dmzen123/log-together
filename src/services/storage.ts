@@ -521,6 +521,42 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
   return write
 }
 
+/** Remove only a partially-created destination track during a failed merge rollback. */
+export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
+  if (!trackId) return
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    try {
+      await nativeRun('DELETE FROM gps_track_points WHERE track_id = ?', [trackId])
+      await nativeExecute('COMMIT')
+    } catch (error) {
+      try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
+      throw error
+    }
+    return
+  }
+  const db = await openBrowserDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
+      const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
+      const request = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range)
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        cursor.delete()
+        cursor.continue()
+      }
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to roll back partial GPS merge'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('GPS merge rollback aborted'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
