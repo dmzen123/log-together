@@ -296,7 +296,7 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
         ? transaction?.objectStore(GPS_POINTS_STORE)
         : db.createObjectStore(GPS_POINTS_STORE, { keyPath: 'id' })
       if (gpsStore && !gpsStore.indexNames.contains(GPS_TRACK_SEQUENCE_INDEX)) {
-        gpsStore.createIndex(GPS_TRACK_SEQUENCE_INDEX, ['trackId', 'sequenceNo'], { unique: true })
+        gpsStore.createIndex(GPS_TRACK_SEQUENCE_INDEX, ['trackId', 'sequenceNo'])
       }
 
       // Version 1 stored every GPS point inside the workspace snapshot.
@@ -431,24 +431,19 @@ export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
  * Full-fidelity read for explicit backup/restore and merge workflows only.
  * Callers should prefer loadGpsTrackPoints for ordinary track viewing.
  */
-export async function loadAllGpsTrackPoints(): Promise<GpsTrackPoint[]> {
+export async function loadAllGpsTrackPoints(tracks: GpsTrack[]): Promise<GpsTrackPoint[]> {
   const result: GpsTrackPoint[] = []
-  let offset = 0
   const pageSize = 5000
-  while (true) {
-    // Track IDs are read from metadata, then each track is paged independently.
-    const tracks = (await loadAppData()).gpsTracks
-    for (const track of tracks) {
-      let trackOffset = 0
-      while (true) {
-        const page = await loadGpsTrackPoints(track.id, trackOffset, pageSize)
-        result.push(...page)
-        if (page.length < pageSize) break
-        trackOffset += page.length
-      }
+  for (const track of tracks) {
+    let offset = 0
+    while (true) {
+      const page = await loadGpsTrackPoints(track.id, offset, pageSize)
+      result.push(...page)
+      if (page.length < pageSize) break
+      offset += page.length
     }
-    return result
   }
+  return result
 }
 
 async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack[]): Promise<void> {
