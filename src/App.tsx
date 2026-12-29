@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
@@ -69,6 +69,7 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
 
 function App() {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
+  const lastGpsPointByTrack = useRef(new Map<string, GpsTrackPoint>())
   const [dataReady, setDataReady] = useState(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
@@ -109,6 +110,12 @@ function App() {
     let active = true
     loadAppData().then(loaded => {
       if (!active) return
+      const latestPoints = new Map<string, GpsTrackPoint>()
+      for (const point of loaded.gpsTrackPoints) {
+        const previous = latestPoints.get(point.trackId)
+        if (!previous || point.sequenceNo > previous.sequenceNo) latestPoints.set(point.trackId, point)
+      }
+      lastGpsPointByTrack.current = latestPoints
       setData(loaded)
       setDataReady(true)
     }).catch(() => {
@@ -319,16 +326,11 @@ function App() {
       }
       setData(prev => {
         if (prev.gpsTracks.find(track => track.id === trackId)?.status !== 'recording') return prev
-        let current: GpsTrackPoint | undefined
-        for (let index = prev.gpsTrackPoints.length - 1; index >= 0; index -= 1) {
-          if (prev.gpsTrackPoints[index].trackId === trackId) {
-            current = prev.gpsTrackPoints[index]
-            break
-          }
-        }
+        const current = lastGpsPointByTrack.current.get(trackId)
         if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return prev
-        const nextSequence = current ? current.sequenceNo + 1 : 0
-        return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, { ...point, sequenceNo: nextSequence }] }
+        const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
+        lastGpsPointByTrack.current.set(trackId, nextPoint)
+        return { ...prev, gpsTrackPoints: [...prev.gpsTrackPoints, nextPoint] }
       })
     }
 
