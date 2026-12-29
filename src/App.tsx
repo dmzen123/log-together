@@ -432,6 +432,10 @@ function App() {
             setGpsPointCounts(persistedCounts)
             if (persistedLastPoint) lastGpsPointByTrack.current.set(trackId, persistedLastPoint)
             else lastGpsPointByTrack.current.delete(trackId)
+            if (!Capacitor.isNativePlatform() && typeof indexedDB === 'undefined' &&
+              persistedLastPoint?.id !== nextPoint.id) {
+              setData(prev => ({ ...prev, gpsTrackPoints: prev.gpsTrackPoints.filter(point => point.id !== nextPoint.id) }))
+            }
           } catch {
             if (current) lastGpsPointByTrack.current.set(trackId, current)
             else lastGpsPointByTrack.current.delete(trackId)
