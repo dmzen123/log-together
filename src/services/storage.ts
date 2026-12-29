@@ -606,8 +606,16 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
 
     }
 
+    for (const species of normalized.speciesCatalog) {
+      await nativeRun(
+        "INSERT INTO species_catalog (id, common_name, scientific_name, kingdom, phylum, class_name, order_name, family, genus, species_name, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [species.id, species.commonName, species.scientificName, species.kingdom, species.phylum, species.className, species.orderName, species.family, species.genus, species.speciesName, species.isActive ? 1 : 0, species.updatedAt || now],
+      )
+    }
+
     for (const record of normalized.records) {
       const observedAt = `${record.surveyDate}T${record.surveyTime || '00:00'}:00`
+      const matchedSpecies = normalized.speciesCatalog.find(item => item.commonName === record.species || (item.scientificName && item.scientificName === record.species))
       await nativeRun(
         `INSERT INTO observations
          (id, project_id, zone_id, creator_user_id, creator_nickname_snapshot,
@@ -615,13 +623,15 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           count_value, count_is_unknown, observed_at, latitude, longitude,
           gps_accuracy_m, altitude_m, direction, habitat_value, behavior_value,
           notes, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, 'local-user', '目前使用者', NULL, ?, '', ?, 0, ?,
+         VALUES (?, ?, ?, 'local-user', '目前使用者', ?, ?, ?, ?, 0, ?,
                  ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)`,
         [
           record.id,
           record.projectId,
           record.zoneId,
+          matchedSpecies?.id ?? null,
           record.species,
+          matchedSpecies?.scientificName ?? '',
           record.count,
           observedAt,
           record.latitude ?? null,
@@ -651,13 +661,6 @@ async function writeNativeRelationalData(data: AppData): Promise<void> {
           JSON.stringify(history.before),
           JSON.stringify(history.after),
         ],
-      )
-    }
-
-    for (const species of normalized.speciesCatalog) {
-      await nativeRun(
-        "INSERT INTO species_catalog (id, common_name, scientific_name, kingdom, phylum, class_name, order_name, family, genus, species_name, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [species.id, species.commonName, species.scientificName, species.kingdom, species.phylum, species.className, species.orderName, species.family, species.genus, species.speciesName, species.isActive ? 1 : 0, species.updatedAt || now],
       )
     }
 
