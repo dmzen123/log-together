@@ -312,7 +312,7 @@ function App() {
         }
         if (cancelled) return
         const latest = recent[recent.length - 1]
-        if (latest && samples[samples.length - 1]?.sequenceNo !== latest.sequenceNo) samples.push(latest)
+        if (latest && samples[samples.length - 1]?.id !== latest.id) samples.push(latest)
         gpsPointsByTrack.current = new Map([[selectedTrackId, samples]])
         gpsRecentPointsByTrack.current = new Map([[selectedTrackId, recent]])
         gpsSampleStrideByTrack.current = new Map([[selectedTrackId, stride]])
@@ -415,7 +415,13 @@ function App() {
         headingDegrees: typeof location.bearing === 'number' && Number.isFinite(location.bearing) && location.bearing >= 0 && location.bearing < 360 ? location.bearing : null,
       }
       const current = lastGpsPointByTrack.current.get(trackId)
-      if (current && Date.now() - new Date(current.recordedAt).getTime() < 10000 && distanceMeters(current, point) < 10) return
+      if (current) {
+        const currentTime = new Date(current.recordedAt).getTime()
+        // Ignore stale/out-of-order callbacks so sequence order remains a
+        // reliable recording timeline, including after a device clock change.
+        if (recordedDate.getTime() <= currentTime) return
+        if (recordedDate.getTime() - currentTime < 10000 && distanceMeters(current, point) < 10) return
+      }
       const nextPoint = { ...point, sequenceNo: current ? current.sequenceNo + 1 : 0 }
       lastGpsPointByTrack.current.set(trackId, nextPoint)
       if (!Capacitor.isNativePlatform() && typeof indexedDB === 'undefined') {
@@ -459,15 +465,21 @@ function App() {
       if (trackPoints) {
         const stride = Math.max(1, Math.ceil(nextCount / 2500))
         const previousStride = gpsSampleStrideByTrack.current.get(trackId) ?? 1
+        const previousEndpoint = trackPoints[trackPoints.length - 1]
+        // The final array entry is always the live endpoint. Remove it before
+        // applying the new sampling stride, unless it is also a regular sample.
+        let retained = previousEndpoint && previousEndpoint.sequenceNo !== 0 &&
+          previousEndpoint.sequenceNo % previousStride !== 0
+          ? trackPoints.slice(0, -1)
+          : [...trackPoints]
         if (stride > previousStride) {
-          const retained = trackPoints.filter((savedPoint, index) => index === 0 || savedPoint.sequenceNo % stride === 0)
-          trackPoints.splice(0, trackPoints.length, ...retained)
+          retained = retained.filter((savedPoint, index) =>
+            index === 0 || savedPoint.sequenceNo % stride === 0,
+          )
         }
+        retained.push(nextPoint)
+        trackPoints.splice(0, trackPoints.length, ...retained)
         gpsSampleStrideByTrack.current.set(trackId, stride)
-        const lastSample = trackPoints[trackPoints.length - 1]
-        if (nextPoint.sequenceNo % stride === 0) trackPoints.push(nextPoint)
-        else if (lastSample && lastSample.sequenceNo % stride !== 0) trackPoints[trackPoints.length - 1] = nextPoint
-        else trackPoints.push(nextPoint)
         gpsBoundsByTrack.current.set(trackId, extendGpsBounds(gpsBoundsByTrack.current.get(trackId), nextPoint))
       }
       const recent = gpsRecentPointsByTrack.current.get(trackId)
@@ -588,6 +600,7 @@ function App() {
       await saveAppData({ ...data, gpsTracks: nextTracks }, { preserveGpsPoints: true })
     } catch {
       gpsRecordingTrackIdRef.current = null
+      gpsStartPendingRef.current = false
       setData(prev => ({ ...prev, gpsTracks: prev.gpsTracks.filter(item => item.id !== track.id) }))
       setNotice('新軌跡無法保存到本機，未開始定位；請檢查儲存空間')
       return
