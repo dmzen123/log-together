@@ -1,5 +1,5 @@
 /**
- * LOG TOGETHER local relational schema, version 1.
+ * LOG TOGETHER local relational schema, version 2.
  *
  * This file intentionally contains SQL only. It is compiled and reviewed in the
  * web build, but is not executed by the browser adapter. The native SQLite
@@ -14,7 +14,7 @@
  */
 
 export const LOCAL_DATABASE_NAME = 'log_together'
-export const LOCAL_DATABASE_VERSION = 1
+export const LOCAL_DATABASE_VERSION = 2
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS app_state (
@@ -222,6 +222,21 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
             latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180))
   )`,
 
+  `CREATE TABLE IF NOT EXISTS sync_entity_map (
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('project', 'zone', 'observation', 'photo', 'gps_track', 'gps_track_point', 'attendance_event')),
+    local_id TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    server_updated_at TEXT,
+    local_revision INTEGER NOT NULL DEFAULT 1,
+    last_synced_revision INTEGER NOT NULL DEFAULT 0,
+    sync_status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (sync_status IN ('pending', 'synced', 'conflict', 'failed')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (entity_type, local_id),
+    UNIQUE (entity_type, remote_id)
+  )`,
+
   `CREATE TABLE IF NOT EXISTS sync_queue (
     id TEXT PRIMARY KEY NOT NULL,
     entity_type TEXT NOT NULL,
@@ -266,6 +281,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_track_points_track_recorded ON gps_track_points(track_id, recorded_at, sequence_no, id)',
   'CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance_events(user_id, recorded_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_attendance_sync ON attendance_events(sync_status, recorded_at)',
+  'CREATE INDEX IF NOT EXISTS idx_sync_entity_map_owner_status ON sync_entity_map(owner_user_id, sync_status, entity_type)',
   'CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)',
   'CREATE INDEX IF NOT EXISTS idx_sync_conflicts_status ON sync_conflicts(status, created_at)',
 ]
