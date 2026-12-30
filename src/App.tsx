@@ -323,6 +323,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos }
       })
+      const downloadedPointCounts = await loadGpsTrackPointCounts()
+      gpsPointCountsRef.current = downloadedPointCounts
+      setGpsPointCounts(downloadedPointCounts)
       setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。`)
       downloadResumeRef.current = false
       await refreshSyncStatus()
