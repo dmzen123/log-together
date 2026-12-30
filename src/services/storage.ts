@@ -968,6 +968,11 @@ async function initializeNativeDatabase(): Promise<void> {
         throw new Error('Native database encryption verification failed; local database was not used')
       }
       await applyLocalDatabaseSchema({
+        query: async statement => nativeSQLite.query({
+          database: LOCAL_DATABASE_NAME,
+          statement,
+          readonly: false,
+        }),
         execute: async statement => {
           const result = await nativeSQLite.execute({
             database: LOCAL_DATABASE_NAME,
