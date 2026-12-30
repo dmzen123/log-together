@@ -1587,11 +1587,17 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function manageMembers(project: Project) {
     if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以管理成員'); return }
-    if (!project.remoteId || project.syncStatus !== 'synced') {
-      setNotice('這個案件尚未同步至雲端；目前先保留本機權限，正式成員變更需等雲端案件建立後才能進行。')
+    // Projects are uploaded with their local UUID as the Supabase primary key.
+    // The sync queue is the authoritative upload status; older local project
+    // objects may still have syncStatus='local' and no remoteId after upload.
+    const projectIsSynced = !!project.remoteId
+      || project.syncStatus === 'synced'
+      || syncQueue.some(item => item.entityType === 'project' && item.entityId === project.id && item.status === 'synced')
+    if (!projectIsSynced) {
+      setNotice('這個案件尚未同步至雲端；請先到「資料同步」完成案件上傳，再管理成員。')
       return
     }
-    setMemberProject(project)
+    setMemberProject({ ...project, remoteId: project.remoteId ?? project.id, syncStatus: 'synced' })
   }
   function manageOptionMenu() {
     const choice = window.prompt('要管理哪一類選項？輸入 1 管理棲地，輸入 2 管理行為。', '1')
