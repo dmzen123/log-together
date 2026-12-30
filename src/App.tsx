@@ -704,7 +704,8 @@ function App() {
     const isLegacyStorage = !Capacitor.isNativePlatform() && typeof indexedDB === 'undefined'
     const mergedFallbackPoints: GpsTrackPoint[] = []
     try {
-      const totalPoints = tracks.reduce((sum, track) => sum + (gpsPointCounts.get(track.id) ?? 0), 0)
+      const currentPointCounts = await loadGpsTrackPointCounts()
+      const totalPoints = tracks.reduce((sum, track) => sum + (currentPointCounts.get(track.id) ?? 0), 0)
       if (!totalPoints) { setNotice('選取的軌跡沒有 GPS 座標，無法合併'); return }
       const now = new Date().toISOString()
       mergedId = createId()
@@ -764,6 +765,14 @@ function App() {
         await appendGpsTrackPoints(outputBatch)
         if (isLegacyStorage) mergedFallbackPoints.push(...outputBatch)
       }
+      if (written !== totalPoints) {
+        throw new Error(`GPS merge count mismatch: expected ${totalPoints}, wrote ${written}`)
+      }
+      await waitForGpsStorageIdle()
+      const persistedCounts = await loadGpsTrackPointCounts()
+      if ((persistedCounts.get(mergedId) ?? 0) !== written) {
+        throw new Error('GPS merge destination count does not match committed point count')
+      }
       const completedTrack: GpsTrack = { ...mergedTrack, name: name.trim() || defaultName, status: 'completed', deletedAt: undefined, updatedAt: new Date().toISOString() }
       const completedData = {
         ...data,
@@ -771,7 +780,7 @@ function App() {
         ...(isLegacyStorage ? { gpsTrackPoints: [...data.gpsTrackPoints, ...mergedFallbackPoints] } : {}),
       }
       await saveAppData(completedData, { preserveGpsPoints: true })
-      const nextCounts = new Map(gpsPointCountsRef.current).set(mergedId, written)
+      const nextCounts = new Map(persistedCounts).set(mergedId, written)
       gpsPointCountsRef.current = nextCounts
       setGpsPointCounts(nextCounts)
       setData(prev => ({
@@ -870,7 +879,7 @@ function App() {
         let afterPointId = ''
         while (afterSequenceNo < cutoff.sequenceNo || (afterSequenceNo === cutoff.sequenceNo && afterPointId < cutoff.id)) {
           const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, 2000, afterPointId)
-          if (!page.length) break
+          if (!page.length) throw new Error('GPS backup point page missing before track cutoff')
           const included = page.filter(point => point.sequenceNo < cutoff.sequenceNo ||
             (point.sequenceNo === cutoff.sequenceNo && point.id.localeCompare(cutoff.id) <= 0))
           if (included.length) {
@@ -880,8 +889,10 @@ function App() {
             exportedPointCount += included.length
           }
           const last = page[page.length - 1]
-          if ((last.sequenceNo > cutoff.sequenceNo ||
-            (last.sequenceNo === cutoff.sequenceNo && last.id.localeCompare(cutoff.id) >= 0)) || page.length < 2000) break
+          const reachedCutoff = last.sequenceNo > cutoff.sequenceNo ||
+            (last.sequenceNo === cutoff.sequenceNo && last.id.localeCompare(cutoff.id) >= 0)
+          if (reachedCutoff) break
+          if (page.length < 2000) throw new Error('GPS backup ended before the saved track cutoff')
           afterSequenceNo = last.sequenceNo
           afterPointId = last.id
         }
