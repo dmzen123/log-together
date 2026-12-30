@@ -6,5 +6,5 @@ export function nextQueueStatusAfterConflictResolution(
   resolution: ConflictResolutionChoice,
   remainingUnresolved: number,
 ): ConflictQueueStatus {
-  return resolution !== 'merged' && remainingUnresolved <= 0 ? 'pending' : 'conflict'
+  return remainingUnresolved <= 0 ? 'pending' : 'conflict'
 }
