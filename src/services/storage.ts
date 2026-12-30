@@ -2001,7 +2001,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
     try {
       await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [conflictStatus, now, id])
       if (queue) {
-        const nextStatus = resolution === 'local' ? 'pending' : resolution === 'remote' ? 'synced' : 'conflict'
+        const nextStatus = resolution === 'local' || resolution === 'remote' ? 'pending' : 'conflict'
         await nativeRun('UPDATE sync_queue SET status = ?, base_payload_json = ?, payload_json = ?, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?',
           [nextStatus, JSON.stringify(base), JSON.stringify(payload), now, queue.id])
       }
@@ -2014,7 +2014,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
     if (item.kind === 'conflict' && item.id === id) return { ...item, status: conflictStatus }
     if (item.kind === 'queue' && queue && item.id === queue.id) return {
       ...item,
-      status: resolution === 'local' ? 'pending' as const : resolution === 'remote' ? 'synced' as const : 'conflict' as const,
+      status: resolution === 'local' || resolution === 'remote' ? 'pending' as const : 'conflict' as const,
       basePayload: base,
       payload,
       lastError: undefined,
