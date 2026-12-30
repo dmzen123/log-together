@@ -1,0 +1,219 @@
+import { getSyncAccessToken } from './auth'
+import {
+  loadGpsTrackPointsAfter,
+  type AppData,
+  type GpsTrackPoint,
+  type Project,
+  type SurveyRecord,
+  type Zone,
+  type GpsTrack,
+  type AttendanceEvent,
+  type ObservationPhoto,
+} from './storage'
+import type { SyncQueueItem, SyncTransport, SyncPushResult } from './sync'
+
+const BASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')
+const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
+const GPS_BATCH_SIZE = 500
+
+type JsonRow = Record<string, unknown>
+function requiredConfig(): void {
+  if (!BASE_URL || !ANON_KEY) throw new Error('尚未設定 LOG TOGETHER 專用 Supabase，雲端同步尚未啟用')
+}
+async function api(path: string, init: RequestInit = {}): Promise<Response> {
+  requiredConfig()
+  const token = await getSyncAccessToken()
+  const response = await fetch(BASE_URL + path, {
+    ...init,
+    headers: {
+      apikey: ANON_KEY,
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as JsonRow
+    throw new Error(String(body.message ?? body.details ?? body.error_description ?? body.error ?? '雲端同步失敗 (' + response.status + ')'))
+  }
+  return response
+}
+async function rows(path: string): Promise<JsonRow[]> {
+  return await (await api(path)).json() as JsonRow[]
+}
+async function upsert(table: string, value: JsonRow): Promise<void> {
+  await api('/rest/v1/' + table + '?on_conflict=id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(value),
+  })
+}
+async function remove(table: string, id: string): Promise<void> {
+  await api('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=minimal' } })
+}
+function obj(value: unknown): JsonRow {
+  return value && typeof value === 'object' ? value as JsonRow : {}
+}
+function isoDateTime(date: unknown, time: unknown): string {
+  const d = String(date ?? '')
+  const t = String(time ?? '00:00')
+  return new Date(d + 'T' + t + ':00').toISOString()
+}
+function fromObservedAt(value: unknown): { surveyDate: string; surveyTime: string } {
+  const d = new Date(String(value))
+  return { surveyDate: d.toLocaleDateString('en-CA'), surveyTime: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }) }
+}
+function projectRow(p: Project, userId: string): JsonRow {
+  return { id: p.id, name: p.name, start_date: p.startDate, end_date: p.endDate, description: p.description, status: p.status, creator_user_id: p.creatorUserId ?? userId, updated_at: new Date().toISOString(), archived_at: p.archivedAt ?? null }
+}
+function zoneRow(z: Zone, projectId: string): JsonRow {
+  return { id: z.id, project_id: projectId, name: z.name, sort_order: z.sortOrder, updated_at: new Date().toISOString() }
+}
+function observationRow(r: SurveyRecord, userId: string): JsonRow {
+  return {
+    id: r.id, project_id: r.projectId, zone_id: r.zoneId,
+    creator_user_id: r.authorUserId ?? userId, creator_nickname_snapshot: r.authorNicknameSnapshot ?? '',
+    species_name_snapshot: r.species, scientific_name_snapshot: '',
+    count_value: r.count, count_is_unknown: false,
+    observed_at: isoDateTime(r.surveyDate, r.surveyTime),
+    latitude: r.latitude ?? null, longitude: r.longitude ?? null, gps_accuracy_m: r.gpsAccuracyM ?? null,
+    altitude_m: r.altitudeM ?? null, direction: r.direction ?? null,
+    habitat_value: r.habitat, behavior_value: r.behavior, notes: r.notes,
+    created_at: r.createdAt, updated_at: r.updatedAt, deleted_at: r.deletedAt ?? null,
+  }
+}
+function trackRow(t: GpsTrack, projectId: string): JsonRow {
+  return { id: t.id, project_id: projectId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
+}
+async function pushGpsPoints(trackId: string): Promise<void> {
+  const progress = await rows('/rest/v1/gps_track_sync_progress?track_id=eq.' + encodeURIComponent(trackId) + '&select=last_sequence_no&limit=1')
+  let after = Number(progress[0]?.last_sequence_no ?? -1)
+  while (true) {
+    const batch = await loadGpsTrackPointsAfter(trackId, after, GPS_BATCH_SIZE)
+    if (!batch.length) break
+    const payload = batch.map((p: GpsTrackPoint) => ({
+      id: p.id, track_id: p.trackId, sequence_no: p.sequenceNo, recorded_at: p.recordedAt,
+      latitude: p.latitude, longitude: p.longitude, altitude_m: p.altitudeM,
+      accuracy_m: p.accuracyM, speed_mps: p.speedMps, heading_degrees: p.headingDegrees,
+    }))
+    await api('/rest/v1/gps_track_points?on_conflict=id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(payload),
+    })
+    after = batch[batch.length - 1].sequenceNo
+    await api('/rest/v1/gps_track_sync_progress?on_conflict=track_id', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ track_id: trackId, last_sequence_no: after, updated_at: new Date().toISOString() }),
+    })
+    if (batch.length < GPS_BATCH_SIZE) break
+  }
+}
+async function pushPhoto(payload: JsonRow): Promise<void> {
+  const localUri = String(payload.localUri ?? '')
+  if (!localUri.startsWith('data:image/')) throw new Error('照片尚未存在可上傳的本機影像資料，請重新選取照片後再同步')
+  const blob = await (await fetch(localUri)).blob()
+  const observationId = String(payload.observationId ?? '')
+  const photoId = String(payload.id ?? '')
+  const token = await getSyncAccessToken()
+  const userRows = await api('/auth/v1/user', { headers: { Authorization: 'Bearer ' + token } })
+  const user = await userRows.json() as { id: string }
+  const objectKey = user.id + '/' + observationId + '/' + photoId + '.jpg'
+  const upload = await fetch(BASE_URL + '/storage/v1/object/observation-photos/' + objectKey.split('/').map(encodeURIComponent).join('/'), {
+    method: 'POST',
+    headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + token, 'Content-Type': String(payload.mimeType ?? 'image/jpeg'), 'x-upsert': 'true' },
+    body: blob,
+  })
+  if (!upload.ok) throw new Error('照片上傳失敗 (' + upload.status + ')')
+  await api('/rest/v1/observation_photos?on_conflict=id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ id: photoId, observation_id: observationId, object_key: objectKey, mime_type: String(payload.mimeType ?? 'image/jpeg'), file_size_bytes: Number(payload.fileSizeBytes ?? blob.size), created_at: String(payload.createdAt ?? new Date().toISOString()) }),
+  })
+}
+async function markIdempotent(item: SyncQueueItem, userId: string): Promise<boolean> {
+  const existing = await rows('/rest/v1/sync_idempotency?idempotency_key=eq.' + encodeURIComponent(item.idempotencyKey) + '&select=idempotency_key&limit=1')
+  if (existing.length) return true
+  await api('/rest/v1/sync_idempotency', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+    body: JSON.stringify({ idempotency_key: item.idempotencyKey, user_id: userId, entity_type: item.entityType, entity_id: item.entityId }),
+  })
+  return false
+}
+export function createSupabaseSyncTransport(userId: string): SyncTransport {
+  return {
+    async push(item): Promise<SyncPushResult> {
+      if (await markIdempotent(item, userId)) return { status: 'accepted' }
+      const p = obj(item.payload)
+      if (item.operation === 'delete') {
+        if (item.entityType === 'observation') {
+          await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        } else if (item.entityType === 'gps_track') {
+          await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+        } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'photo' ? 'observation_photos' : item.entityType === 'attendance_event' ? 'attendance_events' : 'observation_history', item.entityId)
+        return { status: 'accepted' }
+      }
+      switch (item.entityType) {
+        case 'project':
+          await upsert('projects', projectRow(p as unknown as Project, userId)); break
+        case 'zone':
+          await upsert('zones', zoneRow(p as unknown as Zone, String(p.projectId ?? ''))); break
+        case 'observation':
+          await upsert('observations', observationRow(p as unknown as SurveyRecord, userId)); break
+        case 'gps_track': {
+          const projectId = String(p.projectId ?? '')
+          await upsert('gps_tracks', trackRow(p as unknown as GpsTrack, projectId))
+          await pushGpsPoints(item.entityId)
+          break
+        }
+        case 'photo':
+          await pushPhoto(p); break
+        case 'attendance_event':
+          await upsert('attendance_events', { id: item.entityId, user_id: userId, event_type: p.eventType, recorded_at: p.recordedAt, latitude: p.latitude ?? null, longitude: p.longitude ?? null, accuracy_m: p.accuracyM ?? null, created_at: p.recordedAt }); break
+        case 'observation_history':
+          await upsert('observation_history', { id: item.entityId, observation_id: p.recordId, changed_at: p.changedAt, before_json: p.before, after_json: p.after, editor_user_id: userId }); break
+      }
+      return { status: 'accepted' }
+    },
+  }
+}
+
+export type RemoteWorkspace = {
+  projects: Project[]
+  records: SurveyRecord[]
+  attendanceEvents: AttendanceEvent[]
+  gpsTracks: GpsTrack[]
+  photos: ObservationPhoto[]
+}
+export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
+  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows] = await Promise.all([
+    rows('/rest/v1/projects?select=*&order=created_at.asc'),
+    rows('/rest/v1/zones?select=*&order=sort_order.asc'),
+    rows('/rest/v1/observations?select=*&order=observed_at.asc'),
+    rows('/rest/v1/gps_tracks?select=*&order=started_at.asc'),
+    rows('/rest/v1/attendance_events?select=*&order=recorded_at.asc'),
+    rows('/rest/v1/observation_photos?select=*&order=created_at.asc'),
+  ])
+  const projects: Project[] = projectRows.map(p => ({
+    id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
+    description: String(p.description ?? ''), status: p.status as Project['status'], zones: zoneRows.filter(z => z.project_id === p.id).map(z => ({ id: String(z.id), name: String(z.name), sortOrder: Number(z.sort_order ?? 0), remoteId: String(z.id), syncStatus: 'synced' as const })),
+    members: [], memberAccounts: [], creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
+    createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
+  }))
+  const records: SurveyRecord[] = observationRows.map(o => ({
+    id: String(o.id), projectId: String(o.project_id), zoneId: String(o.zone_id),
+    authorUserId: String(o.creator_user_id), authorNicknameSnapshot: String(o.creator_nickname_snapshot ?? ''),
+    remoteId: String(o.id), syncStatus: 'synced', species: String(o.species_name_snapshot), count: Number(o.count_value ?? 1),
+    latitude: o.latitude === null ? null : Number(o.latitude), longitude: o.longitude === null ? null : Number(o.longitude),
+    gpsAccuracyM: o.gps_accuracy_m === null ? null : Number(o.gps_accuracy_m), altitudeM: o.altitude_m === null ? null : Number(o.altitude_m),
+    direction: String(o.direction ?? ''), ...fromObservedAt(o.observed_at), habitat: String(o.habitat_value ?? ''),
+    behavior: String(o.behavior_value ?? ''), notes: String(o.notes ?? ''), createdAt: String(o.created_at), updatedAt: String(o.updated_at),
+    deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
+  }))
+  const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
+  const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
+  const photos: ObservationPhoto[] = photoRows.map(p => ({ id: String(p.id), observationId: String(p.observation_id), localUri: '', mimeType: String(p.mime_type), fileSizeBytes: Number(p.file_size_bytes ?? 0), createdAt: String(p.created_at) }))
+  return { projects, records, attendanceEvents, gpsTracks, photos }
+}
