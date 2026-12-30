@@ -49,9 +49,10 @@ export default function AuthGate() {
   }
 
   if (!isAuthConfigured && isAuthPartiallyConfigured) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><div className="auth-error">雲端設定不完整，請同時設定專案網址與公開金鑰；為避免誤用未驗證模式，已停止載入工作空間。</div></div></div>
+  if (!isAuthConfigured && import.meta.env.PROD) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><div className="auth-error">正式預覽尚未完成雲端登入設定。請由管理員完成部署設定後重新整理。</div></div></div>
   if (!isAuthConfigured) {
-    // Until the dedicated Supabase project is configured, retain the local
-    // prototype for development. This mode does not authenticate users.
+    // Local development only: retain the unauthenticated prototype when no
+    // dedicated Supabase credentials are configured.
     return <App />
   }
   if (checking) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>正在確認登入狀態…</p></div></div>
