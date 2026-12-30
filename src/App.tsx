@@ -111,6 +111,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const syncAutoResumeRef = useRef(false)
   const syncRunningRef = useRef(false)
   const syncResumePendingRef = useRef(false)
+  const downloadResumeRef = useRef(false)
+  const downloadRunningRef = useRef(false)
+  const downloadResumePendingRef = useRef(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [attendanceStartDate, setAttendanceStartDate] = useState('')
@@ -269,6 +272,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   const downloadCloudData = async () => {
     if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法下載資料'); return }
+    if (downloadRunningRef.current) return
+    downloadResumeRef.current = true
+    downloadRunningRef.current = true
     setSyncDownloadRunning(true)
     try {
       const remote = await downloadSupabaseWorkspace()
@@ -313,15 +319,27 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos }
       })
       setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。`)
+      downloadResumeRef.current = false
       await refreshSyncStatus()
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '下載雲端資料失敗')
-    } finally { setSyncDownloadRunning(false) }
+      if (navigator.onLine) downloadResumeRef.current = false
+    } finally {
+      downloadRunningRef.current = false
+      setSyncDownloadRunning(false)
+      if (downloadResumePendingRef.current && downloadResumeRef.current && profile && !offline) {
+        downloadResumePendingRef.current = false
+        void downloadCloudData()
+      }
+    }
   }
   useEffect(() => {
     const resume = () => {
-      if (!syncAutoResumeRef.current || !profile || offline) return
-      if (syncRunningRef.current) { syncResumePendingRef.current = true; return }
+      if (!profile || offline) return
+      if (syncAutoResumeRef.current && syncRunningRef.current) syncResumePendingRef.current = true
+      if (downloadResumeRef.current && downloadRunningRef.current) downloadResumePendingRef.current = true
+      if (downloadResumeRef.current && !downloadRunningRef.current) { void downloadCloudData(); return }
+      if (!syncAutoResumeRef.current || syncRunningRef.current) return
       void (async () => {
         try {
           await retryFailedSyncQueue()
