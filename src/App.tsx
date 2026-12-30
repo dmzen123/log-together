@@ -182,10 +182,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     saveAppData(data, { preserveGpsPoints: true }).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady, dataLoadFailed])
 
-  const projects = data.projects
   const hasProjectAccess = (project: Project) => !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true
-  const activeProjects = data.projects.filter(project => !project.archivedAt && hasProjectAccess(project))
-  const visibleProjects = data.projects.filter(project => hasProjectAccess(project) && (showArchivedProjects ? !!project.archivedAt : !project.archivedAt)).sort((a, b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt))
+  const projects = data.projects.filter(hasProjectAccess)
+  const activeProjects = projects.filter(project => !project.archivedAt)
+  const visibleProjects = projects.filter(project => showArchivedProjects ? !!project.archivedAt : !project.archivedAt).sort((a, b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt))
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
@@ -194,7 +194,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const canEditRecord = (record: SurveyRecord) => !profile || record.authorUserId === profile.userId
   const visibleNav = nav.filter(item => !item.admin || isAdmin)
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
-  const accessibleProjectIds = new Set(projects.filter(hasProjectAccess).map(project => project.id))
+  const accessibleProjectIds = new Set(projects.map(project => project.id))
   const activeRecords = records.filter(r => !r.deletedAt && accessibleProjectIds.has(r.projectId))
   const recordCount = activeRecords.length
   const uniqueSpeciesCount = new Set(activeRecords.map(record => record.species.trim()).filter(Boolean)).size
