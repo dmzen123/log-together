@@ -1973,7 +1973,7 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
   if (activeAdapter === 'sqlite') {
     await nativeRun(`INSERT INTO sync_conflicts (id, entity_type, entity_id, field_name, local_value_json, remote_value_json, local_updated_at, remote_updated_at, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', ?)`,
-      [item.id, item.entityType, item.entityId, item.fieldName, JSON.stringify(item.localValue), JSON.stringify(item.remoteValue), item.localUpdatedAt ?? null, item.remoteUpdatedAt ?? null, item.createdAt])
+      [item.id, item.entityType, item.entityId, item.fieldName, JSON.stringify(item.localValue ?? null), JSON.stringify(item.remoteValue ?? null), item.localUpdatedAt ?? null, item.remoteUpdatedAt ?? null, item.createdAt])
     return
   }
   const stored = { kind: 'conflict' as const, ...item }
