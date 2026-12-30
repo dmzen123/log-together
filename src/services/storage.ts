@@ -1987,7 +1987,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const conflict = (await listSyncConflicts()).find(item => item.id === id)
   if (!conflict) throw new Error('找不到指定的同步衝突')
-  const queue = (await listSyncQueue()).find(item => item.entityType === conflict.entityType && item.entityId === conflict.entityId && item.status === 'conflict')
+  const queue = (await listSyncQueue()).find(item => item.entityType === conflict.entityType && item.entityId === conflict.entityId && (item.status === 'conflict' || item.status === 'pending'))
   const now = new Date().toISOString()
   const base = { ...(queue?.basePayload && typeof queue.basePayload === 'object' ? queue.basePayload as Record<string, unknown> : {}) }
   const payload = { ...(queue?.payload && typeof queue.payload === 'object' ? queue.payload as Record<string, unknown> : {}) }
