@@ -241,7 +241,12 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
           await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
         } else if (item.entityType === 'gps_track') {
           await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
-        } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'photo' ? 'observation_photos' : item.entityType === 'attendance_event' ? 'attendance_events' : 'observation_history', item.entityId)
+        } else if (item.entityType === 'photo') {
+          const photoRows = await rows('/rest/v1/observation_photos?id=eq.' + encodeURIComponent(item.entityId) + '&select=object_key&limit=1')
+          const objectKey = String(photoRows[0]?.object_key ?? '')
+          if (objectKey) await api('/storage/v1/object/observation-photos', { method: 'DELETE', body: JSON.stringify({ prefixes: [objectKey] }) })
+          await remove('observation_photos', item.entityId)
+        } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'attendance_event' ? 'attendance_events' : 'observation_history', item.entityId)
         await rememberApplied(item, userId)
         return { status: 'accepted' }
       }
