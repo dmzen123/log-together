@@ -1969,13 +1969,45 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
 
 export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged'): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
-  const status: SyncConflictItem['status'] = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
+  const conflict = (await listSyncConflicts()).find(item => item.id === id)
+  if (!conflict) throw new Error('找不到指定的同步衝突')
+  const queue = (await listSyncQueue()).find(item => item.entityType === conflict.entityType && item.entityId === conflict.entityId && item.status === 'conflict')
+  const now = new Date().toISOString()
+  const base = { ...(queue?.basePayload && typeof queue.basePayload === 'object' ? queue.basePayload as Record<string, unknown> : {}) }
+  const payload = { ...(queue?.payload && typeof queue.payload === 'object' ? queue.payload as Record<string, unknown> : {}) }
+  if (resolution === 'local') base[conflict.fieldName] = conflict.remoteValue
+  if (resolution === 'remote') {
+    base[conflict.fieldName] = conflict.remoteValue
+    payload[conflict.fieldName] = conflict.remoteValue
+  }
+  const conflictStatus: SyncConflictItem['status'] = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
   if (activeAdapter === 'sqlite') {
-    await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [status, new Date().toISOString(), id])
+    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    try {
+      await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [conflictStatus, now, id])
+      if (queue) {
+        const nextStatus = resolution === 'local' ? 'pending' : resolution === 'remote' ? 'synced' : 'conflict'
+        await nativeRun('UPDATE sync_queue SET status = ?, base_payload_json = ?, payload_json = ?, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?',
+          [nextStatus, JSON.stringify(base), JSON.stringify(payload), now, queue.id])
+      }
+      await nativeExecute('COMMIT')
+    } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
     return
   }
   const items = await readAllBrowserSyncItems()
-  const next = items.map(item => item.kind === 'conflict' && item.id === id ? { ...item, status } : item)
+  const next = items.map(item => {
+    if (item.kind === 'conflict' && item.id === id) return { ...item, status: conflictStatus }
+    if (item.kind === 'queue' && queue && item.id === queue.id) return {
+      ...item,
+      status: resolution === 'local' ? 'pending' as const : resolution === 'remote' ? 'synced' as const : 'conflict' as const,
+      basePayload: base,
+      payload,
+      lastError: undefined,
+      nextAttemptAt: undefined,
+      updatedAt: now,
+    }
+    return item
+  })
   await writeAllBrowserSyncItems(next)
 }
 
