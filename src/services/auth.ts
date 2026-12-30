@@ -243,6 +243,23 @@ export async function removeCaseMember(projectId: string, userId: string): Promi
   await responseJson(response)
 }
 
+export async function updateCaseMemberRole(projectId: string, userId: string, role: 'member' | 'admin'): Promise<void> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入')
+  const query = new URLSearchParams({
+    project_id: `eq.${projectId}`,
+    user_id: `eq.${userId}`,
+    removed_at: 'is.null',
+  })
+  const response = await request(`/rest/v1/project_members?${query.toString()}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ membership_role: role }),
+  }, cached.session.access_token)
+  const rows = await responseJson<Array<{ user_id: string }>>(response)
+  if (!rows.length) throw new Error('角色更新未成功；請確認你仍有此案件的管理權限')
+}
+
 
 /** Returns the current authenticated access token for the sync transport. */
 export async function getSyncAccessToken(): Promise<string> {
