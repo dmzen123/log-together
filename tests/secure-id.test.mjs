@@ -18,5 +18,5 @@ test('builds a valid version 4 UUID from cryptographic random bytes', () => {
 })
 
 test('fails closed instead of falling back to predictable randomness', () => {
-  assert.throws(() => createSecureId(undefined), /安全亂數產生器不可用/)
+  assert.throws(() => createSecureId(null), /安全亂數產生器不可用/)
 })
