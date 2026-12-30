@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
-import { nextQueueStatusAfterConflictResolution } from './conflictResolution'
+import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { createSecureId } from './secureId'
 
 export type ProjectStatus = '進行中' | '已完成'
@@ -1771,9 +1771,9 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
           // Keep edits behind the existing unresolved conflict instead of
           // creating a second pending item that could bypass conflict review.
           await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
-          const operation = prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
+          const refreshed = refreshConflictedQueueItem({ operation: String(prior.operation), payload: null, updatedAt: '' }, change, now)
           await nativeRun('UPDATE sync_queue SET operation = ?, payload_json = ?, updated_at = ? WHERE id = ?',
-            [operation, JSON.stringify(change.payload), now, prior.id])
+            [refreshed.operation, JSON.stringify(refreshed.payload), refreshed.updatedAt, prior.id])
           const unresolved = await nativeQuery(
             "SELECT id, field_name FROM sync_conflicts WHERE entity_type = ? AND entity_id = ? AND status = 'unresolved'",
             [change.entityType, change.entityId],
@@ -1815,8 +1815,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
       const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
       if (priorConflict?.kind === 'queue') {
         // Reuse the blocked queue entry; never create a pending duplicate.
-        const operation = priorConflict.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
-        output.push({ ...priorConflict, operation, payload: change.payload, updatedAt: now })
+        output.push(refreshConflictedQueueItem(priorConflict, change, now))
         continue
       }
       const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
