@@ -4,6 +4,8 @@ import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number }
+export type ProjectMemberRole = 'owner' | 'admin' | 'member'
+export type ProjectMemberIdentity = { userId: string; nickname: string; role: ProjectMemberRole }
 export type Project = {
   id: string
   name: string
@@ -13,6 +15,10 @@ export type Project = {
   status: ProjectStatus
   zones: Zone[]
   members: string[]
+  creatorUserId?: string
+  memberAccounts?: ProjectMemberIdentity[]
+  remoteId?: string
+  syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   createdAt: string
   archivedAt?: string
 }
@@ -28,6 +34,7 @@ export type SurveyRecord = {
   id: string
   projectId: string
   zoneId: string
+  authorUserId?: string
   species: string
   count: number
   latitude?: number | null
@@ -1107,7 +1114,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
 
   const projectRows = await nativeQuery('SELECT * FROM projects ORDER BY created_at DESC, id')
   const zoneRows = await nativeQuery('SELECT * FROM zones ORDER BY project_id, sort_order, id')
-  const memberRows = await nativeQuery(`SELECT pm.project_id, u.nickname
+  const memberRows = await nativeQuery(`SELECT pm.project_id, pm.user_id, pm.membership_role, u.nickname
     FROM project_members pm
     INNER JOIN users u ON u.id = pm.user_id
     WHERE pm.removed_at IS NULL
@@ -1137,11 +1144,16 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
   }
 
   const membersByProject = new Map<string, string[]>()
+  const memberAccountsByProject = new Map<string, ProjectMemberIdentity[]>()
   for (const row of memberRows) {
     const projectId = asString(row.project_id)
+    const nickname = asString(row.nickname)
     const members = membersByProject.get(projectId) ?? []
-    members.push(asString(row.nickname))
+    members.push(nickname)
     membersByProject.set(projectId, members)
+    const identities = memberAccountsByProject.get(projectId) ?? []
+    identities.push({ userId: asString(row.user_id), nickname, role: row.membership_role === 'creator' || row.membership_role === 'owner' ? 'owner' : row.membership_role === 'admin' ? 'admin' : 'member' })
+    memberAccountsByProject.set(projectId, identities)
   }
 
   const projects: Project[] = projectRows.map(row => ({
@@ -1153,6 +1165,8 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
     status: row.status === '已完成' ? '已完成' : '進行中',
     zones: zonesByProject.get(asString(row.id)) ?? [],
     members: membersByProject.get(asString(row.id)) ?? [],
+    creatorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
+    memberAccounts: memberAccountsByProject.get(asString(row.id)) ?? [],
     createdAt: asString(row.created_at),
     ...(typeof row.archived_at === 'string' ? { archivedAt: row.archived_at } : {}),
   }))
@@ -1163,6 +1177,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
       id: asString(row.id),
       projectId: asString(row.project_id),
       zoneId: asString(row.zone_id),
+      authorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
       species: asString(row.species_name_snapshot),
       count: asNumber(row.count_value, 1),
       latitude: typeof row.latitude === 'number' ? row.latitude : null,
@@ -1280,7 +1295,7 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
       await nativeRun(
         `INSERT INTO projects
          (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'local-user', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           project.id,
           project.name,
@@ -1288,38 +1303,29 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           project.endDate,
           project.description ?? '',
           project.status === '已完成' ? '已完成' : '進行中',
+          project.creatorUserId ?? 'local-user',
           project.createdAt || now,
           project.createdAt || now,
           project.archivedAt ?? null,
         ],
       )
 
-      const memberNames = [...new Set(Array.isArray(project.members) ? project.members : [])]
-      if (!memberNames.includes('目前使用者')) memberNames.unshift('目前使用者')
-      for (const [memberIndex, nickname] of memberNames.entries()) {
-        const userId =
-          nickname === '目前使用者'
-            ? 'local-user'
-            : `local-member-${project.id}-${memberIndex}`
-        if (userId !== 'local-user') {
-          await nativeRun(
-            `INSERT INTO users
-             (id, account_name, nickname, role, approval_status, created_at, updated_at)
-             VALUES (?, ?, ?, 'member', 'approved', ?, ?)`,
-            [userId, userId, nickname, now, now],
-          )
-        }
+      const identities = project.memberAccounts?.length
+        ? project.memberAccounts
+        : [{ userId: project.creatorUserId ?? 'local-user', nickname: project.members?.[0] ?? '目前使用者', role: 'owner' as const }]
+      for (const [memberIndex, member] of identities.entries()) {
+        const userId = member.userId || project.creatorUserId || 'local-user'
+        await nativeRun(
+          `INSERT OR IGNORE INTO users
+           (id, account_name, nickname, role, approval_status, created_at, updated_at)
+           VALUES (?, ?, ?, 'member', 'approved', ?, ?)`,
+          [userId, userId === 'local-user' ? 'local-user' : `auth-${userId}`, member.nickname || '使用者', now, now],
+        )
         await nativeRun(
           `INSERT INTO project_members
            (project_id, user_id, membership_role, joined_at, sort_order, removed_at)
            VALUES (?, ?, ?, ?, ?, NULL)`,
-          [
-            project.id,
-            userId,
-            userId === 'local-user' ? 'creator' : 'member',
-            project.createdAt || now,
-            memberIndex,
-          ],
+          [project.id, userId, member.role === 'owner' ? 'creator' : member.role, project.createdAt || now, memberIndex],
         )
       }
 
@@ -1383,12 +1389,14 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           count_value, count_is_unknown, observed_at, latitude, longitude,
           gps_accuracy_m, altitude_m, direction, habitat_value, behavior_value,
           notes, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, 'local-user', '目前使用者', ?, ?, ?, ?, 0, ?,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?,
                  ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           record.id,
           record.projectId,
           record.zoneId,
+          record.authorUserId ?? 'local-user',
+          record.authorUserId ? '使用者' : '目前使用者',
           matchedSpecies?.id ?? null,
           record.species,
           matchedSpecies?.scientificName ?? '',
