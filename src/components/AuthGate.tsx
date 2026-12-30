@@ -1,0 +1,66 @@
+import { FormEvent, useEffect, useState } from 'react'
+import App from '../App'
+import { AccountProfile, isAuthConfigured, restoreSession, signIn, signOut } from '../services/auth'
+import AccountManagement from './AccountManagement'
+import './auth.css'
+
+export default function AuthGate() {
+  const [profile, setProfile] = useState<AccountProfile | null>(null)
+  const [offline, setOffline] = useState(false)
+  const [checking, setChecking] = useState(isAuthConfigured)
+  const [account, setAccount] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [accountsOpen, setAccountsOpen] = useState(false)
+
+  useEffect(() => {
+    if (!isAuthConfigured) return
+    let active = true
+    restoreSession().then(result => {
+      if (!active || !result) return
+      setProfile(result.profile)
+      setOffline(result.offline)
+    }).catch(reason => {
+      if (active) setError(reason instanceof Error ? reason.message : '登入狀態驗證失敗')
+    }).finally(() => { if (active) setChecking(false) })
+    return () => { active = false }
+  }, [])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError('')
+    try {
+      setProfile(await signIn(account, password))
+      setOffline(false)
+      setPassword('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '登入失敗，請稍後再試')
+    } finally { setBusy(false) }
+  }
+  async function logout() {
+    await signOut()
+    setProfile(null); setOffline(false); setAccountsOpen(false)
+  }
+
+  if (!isAuthConfigured) {
+    // Until the dedicated Supabase project is configured, retain the local
+    // prototype for development. This mode does not authenticate users.
+    return <App />
+  }
+  if (checking) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>正在確認登入狀態…</p></div></div>
+  if (!profile) return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+    <div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>生態調查紀錄與管理平台</p>
+    <label>帳號<input autoComplete="username" value={account} onChange={event => setAccount(event.target.value)} required placeholder="請輸入帳號"/></label>
+    <label>密碼<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} placeholder="至少 6 個字元"/></label>
+    {error && <div className="auth-error" role="alert">{error}</div>}
+    <button className="auth-submit" disabled={busy}>{busy ? '登入中…' : '登入'}</button>
+    <small>帳號由系統管理員建立；如需申請或重設密碼，請聯絡管理員。</small>
+  </form></div>
+
+  return <>
+    <App profile={profile} offline={offline} onLogout={logout} onOpenAccounts={() => setAccountsOpen(true)}/>
+    {accountsOpen && profile.role === 'system_admin' && <AccountManagement onClose={() => setAccountsOpen(false)}/>}
+  </>
+}
