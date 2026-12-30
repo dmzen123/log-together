@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:unit": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test:unit": "node --experimental-strip-types --test tests/*.test.mjs",
+    "lint:core": "eslint src/services/merge.ts src/services/database/migrations.ts"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
