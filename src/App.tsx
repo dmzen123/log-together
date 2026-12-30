@@ -181,8 +181,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }, [data, dataReady, dataLoadFailed])
 
   const projects = data.projects
-  const activeProjects = data.projects.filter(project => !project.archivedAt)
-  const visibleProjects = data.projects.filter(project => showArchivedProjects ? !!project.archivedAt : !project.archivedAt).sort((a, b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt))
+  const hasProjectAccess = (project: Project) => !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true
+  const activeProjects = data.projects.filter(project => !project.archivedAt && hasProjectAccess(project))
+  const visibleProjects = data.projects.filter(project => hasProjectAccess(project) && (showArchivedProjects ? !!project.archivedAt : !project.archivedAt)).sort((a, b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt))
   const records = data.records
   const selectedProject = projects.find(p => p.id === selectedProjectId)
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
@@ -191,7 +192,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const canEditRecord = (record: SurveyRecord) => !profile || record.authorUserId === profile.userId
   const visibleNav = nav.filter(item => !item.admin || isAdmin)
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
-  const activeRecords = records.filter(r => !r.deletedAt)
+  const accessibleProjectIds = new Set(projects.filter(hasProjectAccess).map(project => project.id))
+  const activeRecords = records.filter(r => !r.deletedAt && accessibleProjectIds.has(r.projectId))
   const recordCount = activeRecords.length
   const uniqueSpeciesCount = new Set(activeRecords.map(record => record.species.trim()).filter(Boolean)).size
   const speciesTotals = Object.entries(activeRecords.reduce<Record<string, number>>((totals, record) => {
@@ -216,7 +218,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const filteredHistoryRecords = useMemo(() => {
     const query = historySearch.trim().toLocaleLowerCase()
     return data.records.filter(record => {
-      if (record.deletedAt) return false
+      if (record.deletedAt || !accessibleProjectIds.has(record.projectId)) return false
       if (historyProjectId && record.projectId !== historyProjectId) return false
       if (historyStartDate && record.surveyDate < historyStartDate) return false
       if (historyEndDate && record.surveyDate > historyEndDate) return false
@@ -225,7 +227,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       return [record.species, catalogEntry?.scientificName ?? '', record.notes, record.habitat, record.behavior]
         .some(value => value.toLocaleLowerCase().includes(query))
     }).sort((a, b) => `${b.surveyDate} ${b.surveyTime}`.localeCompare(`${a.surveyDate} ${a.surveyTime}`))
-  }, [data.records, data.speciesCatalog, historySearch, historyProjectId, historyStartDate, historyEndDate])
+  }, [data.records, data.speciesCatalog, historySearch, historyProjectId, historyStartDate, historyEndDate, profile?.userId, data.projects])
   const attendanceAudit = useMemo(() => {
     // 上下班配對依完整時間軸處理，不按日切開；因此前一晚上班可由隔日下班配對。
     const ordered = [...data.attendanceEvents].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
@@ -1344,6 +1346,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function saveRecord() {
     if (!selectedProject || !selectedZone) { setNotice('請先選擇案件及分區'); return false }
+    if (!hasProjectAccess(selectedProject)) { setNotice('目前帳號不是此案件成員，無法新增或查看此案件資料'); return false }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，目前只能查看紀錄；重新開放後才能修改'); return false }
     if (editingRecordId) {
       const existingRecord = records.find(record => record.id === editingRecordId)
