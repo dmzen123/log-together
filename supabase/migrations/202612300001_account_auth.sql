@@ -99,16 +99,40 @@ create policy "profile read self or system admin"
 on public.user_profiles for select to authenticated
 using (user_id = auth.uid() or public.is_system_admin());
 
+create or replace function public.guard_profile_privileges()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $
+begin
+  if auth.uid() is not null and not public.is_system_admin() then
+    if new.user_id <> old.user_id
+      or new.account_name <> old.account_name
+      or new.role <> old.role
+      or new.approval_status <> old.approval_status then
+      raise exception 'Only a system administrator can change account identity, role, or status';
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$;
+
+drop trigger if exists guard_user_profile_privileges on public.user_profiles;
+create trigger guard_user_profile_privileges
+before update on public.user_profiles
+for each row execute function public.guard_profile_privileges();
+
 drop policy if exists "profile update self nickname only" on public.user_profiles;
 create policy "profile update self nickname only"
 on public.user_profiles for update to authenticated
 using (user_id = auth.uid())
-with check (
-  user_id = auth.uid()
-  and role = (select p.role from public.user_profiles p where p.user_id = auth.uid())
-  and approval_status = (select p.approval_status from public.user_profiles p where p.user_id = auth.uid())
-  and account_name = (select p.account_name from public.user_profiles p where p.user_id = auth.uid())
-);
+with check (user_id = auth.uid());
+
+revoke insert, update, delete on public.user_profiles from anon, authenticated;
+grant select on public.user_profiles to authenticated;
+grant update(nickname) on public.user_profiles to authenticated;
 
 drop policy if exists "system admin manage profiles" on public.user_profiles;
 create policy "system admin manage profiles"
