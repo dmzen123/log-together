@@ -178,9 +178,11 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * from its original single AppData object to the normalized relational tables.
  */
 const BROWSER_DATABASE_NAME = 'log-together-local'
-const BROWSER_DATABASE_VERSION = 5
+const BROWSER_DATABASE_VERSION = 6
 const OBJECT_STORE = 'app'
 const GPS_POINTS_STORE = 'gps_track_points'
+const SYNC_STORE = 'sync_items'
+const SYNC_QUEUE_KEY = 'log-together-sync-queue-v1'
 const GPS_TRACK_SEQUENCE_INDEX = 'track_sequence'
 const GPS_TRACK_SEQUENCE_ID_INDEX = 'track_sequence_id'
 const GPS_TRACK_TIME_INDEX = 'track_time_sequence'
@@ -308,6 +310,7 @@ function openBrowserDatabase(): Promise<IDBDatabase> {
       const db = request.result
       const transaction = request.transaction
       if (!db.objectStoreNames.contains(OBJECT_STORE)) db.createObjectStore(OBJECT_STORE)
+      if (!db.objectStoreNames.contains(SYNC_STORE)) db.createObjectStore(SYNC_STORE, { keyPath: 'id' })
       const gpsStore = db.objectStoreNames.contains(GPS_POINTS_STORE)
         ? transaction?.objectStore(GPS_POINTS_STORE)
         : db.createObjectStore(GPS_POINTS_STORE, { keyPath: 'id' })
@@ -1659,6 +1662,247 @@ export async function loadAppData(options: { includeGpsTrackPoints?: boolean } =
   return includeGpsTrackPoints ? initial : { ...initial, gpsTrackPoints: [] }
 }
 
+
+export type SyncEntityType = 'project' | 'zone' | 'observation' | 'photo' | 'attendance_event' | 'gps_track'
+export type SyncQueueItem = {
+  id: string
+  entityType: SyncEntityType
+  entityId: string
+  operation: 'create' | 'update' | 'delete'
+  payload: unknown
+  idempotencyKey: string
+  status: 'pending' | 'uploading' | 'synced' | 'failed'
+  attemptCount: number
+  lastError?: string
+  lastAttemptAt?: string
+  nextAttemptAt?: string
+  createdAt: string
+  updatedAt: string
+}
+export type SyncConflictItem = {
+  id: string
+  entityType: SyncEntityType
+  entityId: string
+  fieldName: string
+  localValue: unknown
+  remoteValue: unknown
+  localUpdatedAt?: string
+  remoteUpdatedAt?: string
+  status: 'unresolved' | 'resolved_local' | 'resolved_remote' | 'resolved_merged'
+  createdAt: string
+}
+type SyncStoreItem = ({ kind: 'queue' } & SyncQueueItem) | ({ kind: 'conflict' } & SyncConflictItem)
+
+function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }> {
+  const entities = new Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }>()
+  const put = (type: SyncEntityType, id: string, value: unknown, updatedAt: string, deleted = false) => entities.set(type + ':' + id, { type, id, value, updatedAt, deleted })
+  for (const project of data.projects) {
+    put('project', project.id, project, project.createdAt)
+    for (const zone of project.zones) put('zone', zone.id, { ...zone, projectId: project.id }, project.createdAt)
+  }
+  for (const record of data.records) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
+  for (const photo of data.photos) put('photo', photo.id, photo, photo.createdAt)
+  for (const event of data.attendanceEvents) put('attendance_event', event.id, event, event.recordedAt)
+  for (const track of data.gpsTracks) put('gps_track', track.id, track, track.updatedAt, track.status === 'deleted' || !!track.deletedAt)
+  return entities
+}
+
+function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] {
+  const previous = syncEntityMap(before)
+  const current = syncEntityMap(after)
+  const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
+  for (const [key, entity] of current) {
+    const old = previous.get(key)
+    if (old && JSON.stringify(old.value) === JSON.stringify(entity.value) && old.deleted === entity.deleted) continue
+    changes.push({
+      entityType: entity.type, entityId: entity.id,
+      operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
+      payload: entity.value,
+      lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
+    })
+  }
+  for (const [key, entity] of previous) {
+    if (current.has(key)) continue
+    changes.push({
+      entityType: entity.type, entityId: entity.id, operation: 'delete',
+      payload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
+    })
+  }
+  return changes
+}
+
+async function persistSyncChanges(before: AppData | null, after: AppData): Promise<void> {
+  if (!before || !activeAdapter) return
+  const changes = collectSyncChanges(before, after)
+  if (!changes.length) return
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    try {
+      for (const change of changes) {
+        await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
+        const id = createId()
+        const key = [change.entityType, change.entityId, change.operation, now].join(':')
+        await nativeRun(`INSERT INTO sync_queue
+          (id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+          [id, change.entityType, change.entityId, change.operation, JSON.stringify(change.payload), key, now, now])
+      }
+      await nativeExecute('COMMIT')
+    } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
+    return
+  }
+  const entries: SyncStoreItem[] = changes.map(change => {
+    const id = createId()
+    return { kind: 'queue', ...change, id, idempotencyKey: [change.entityType, change.entityId, change.operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now }
+  })
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(SYNC_STORE, 'readwrite')
+        const store = tx.objectStore(SYNC_STORE)
+        const request = store.getAll()
+        request.onsuccess = () => {
+          const old = (request.result as SyncStoreItem[]).filter(item => item.kind === 'queue')
+          for (const item of old) if (entries.some(next => next.kind === 'queue' && next.entityType === item.entityType && next.entityId === item.entityId) && (item.status === 'pending' || item.status === 'failed')) store.delete(item.id)
+          for (const entry of entries) store.put(entry)
+        }
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error ?? new Error('同步佇列保存失敗'))
+        tx.onabort = () => reject(tx.error ?? new Error('同步佇列交易已取消'))
+      })
+    } finally { db.close() }
+    return
+  }
+  const queue = readLocalStorageSyncItems()
+  const retained = queue.filter(item => item.kind !== 'queue' || !entries.some(next => next.kind === 'queue' && next.entityType === item.entityType && next.entityId === item.entityId) || (item.status !== 'pending' && item.status !== 'failed'))
+  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...retained, ...entries]))
+}
+
+function readLocalStorageSyncItems(): SyncStoreItem[] {
+  try { const raw = localStorage.getItem(SYNC_QUEUE_KEY); return raw ? JSON.parse(raw) as SyncStoreItem[] : [] } catch { return [] }
+}
+
+export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  let items: SyncStoreItem[]
+  if (activeAdapter === 'sqlite') {
+    const rows = await nativeQuery('SELECT * FROM sync_queue ORDER BY created_at DESC')
+    return rows.map(row => ({
+      id: asString(row.id), entityType: asString(row.entity_type) as SyncEntityType,
+      entityId: asString(row.entity_id), operation: asString(row.operation) as SyncQueueItem['operation'],
+      payload: JSON.parse(asString(row.payload_json, 'null')), idempotencyKey: asString(row.idempotency_key),
+      status: asString(row.status) as SyncQueueItem['status'], attemptCount: asNumber(row.attempt_count),
+      lastError: asString(row.last_error) || undefined, lastAttemptAt: asString(row.last_attempt_at) || undefined,
+      nextAttemptAt: asString(row.next_attempt_at) || undefined, createdAt: asString(row.created_at), updatedAt: asString(row.updated_at),
+    }))
+  }
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try { items = await new Promise<SyncStoreItem[]>((resolve, reject) => {
+      const tx = db.transaction(SYNC_STORE, 'readonly'), request = tx.objectStore(SYNC_STORE).getAll()
+      request.onsuccess = () => resolve(request.result as SyncStoreItem[])
+      request.onerror = () => reject(request.error ?? new Error('讀取同步佇列失敗'))
+    }) } finally { db.close() }
+  } else items = readLocalStorageSyncItems()
+  return items.filter((item): item is SyncStoreItem & { kind: 'queue' } => item.kind === 'queue')
+    .map(({ kind: _kind, ...item }) => item).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  if (activeAdapter === 'sqlite') {
+    const rows = await nativeQuery('SELECT * FROM sync_conflicts ORDER BY created_at DESC')
+    return rows.map(row => ({
+      id: asString(row.id), entityType: asString(row.entity_type) as SyncEntityType, entityId: asString(row.entity_id),
+      fieldName: asString(row.field_name), localValue: row.local_value_json ? JSON.parse(asString(row.local_value_json)) : null,
+      remoteValue: row.remote_value_json ? JSON.parse(asString(row.remote_value_json)) : null,
+      localUpdatedAt: asString(row.local_updated_at) || undefined, remoteUpdatedAt: asString(row.remote_updated_at) || undefined,
+      status: asString(row.status) as SyncConflictItem['status'], createdAt: asString(row.created_at),
+    }))
+  }
+  let items: SyncStoreItem[]
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try { items = await new Promise<SyncStoreItem[]>((resolve, reject) => {
+      const tx = db.transaction(SYNC_STORE, 'readonly'), request = tx.objectStore(SYNC_STORE).getAll()
+      request.onsuccess = () => resolve(request.result as SyncStoreItem[])
+      request.onerror = () => reject(request.error ?? new Error('讀取衝突資料失敗'))
+    }) } finally { db.close() }
+  } else items = readLocalStorageSyncItems()
+  return items.filter((item): item is SyncStoreItem & { kind: 'conflict' } => item.kind === 'conflict')
+    .map(({ kind: _kind, ...item }) => item).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function retryFailedSyncQueue(): Promise<number> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    const rows = await nativeQuery("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'failed'")
+    await nativeRun("UPDATE sync_queue SET status = 'pending', attempt_count = 0, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE status = 'failed'", [now])
+    return asNumber(rows[0]?.count)
+  }
+  let items: SyncStoreItem[]
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try { items = await new Promise<SyncStoreItem[]>((resolve, reject) => {
+      const tx = db.transaction(SYNC_STORE, 'readonly'), req = tx.objectStore(SYNC_STORE).getAll()
+      req.onsuccess = () => resolve(req.result as SyncStoreItem[])
+      req.onerror = () => reject(req.error ?? new Error('讀取同步佇列失敗'))
+    }) } finally { db.close() }
+  } else items = readLocalStorageSyncItems()
+  let count = 0
+  const next = items.map(item => {
+    if (item.kind !== 'queue' || item.status !== 'failed') return item
+    count += 1; return { ...item, status: 'pending' as const, attemptCount: 0, lastError: undefined, nextAttemptAt: undefined, updatedAt: now }
+  })
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); const store = tx.objectStore(SYNC_STORE); for (const item of next) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('重設同步佇列失敗')) }) } finally { db.close() }
+  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next))
+  return count
+}
+
+export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const item: SyncConflictItem = { ...conflict, id: createId(), createdAt: new Date().toISOString(), status: 'unresolved' }
+  if (activeAdapter === 'sqlite') {
+    await nativeRun(`INSERT INTO sync_conflicts (id, entity_type, entity_id, field_name, local_value_json, remote_value_json, local_updated_at, remote_updated_at, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unresolved', ?)`,
+      [item.id, item.entityType, item.entityId, item.fieldName, JSON.stringify(item.localValue), JSON.stringify(item.remoteValue), item.localUpdatedAt ?? null, item.remoteUpdatedAt ?? null, item.createdAt])
+    return
+  }
+  const stored = { kind: 'conflict' as const, ...item }
+  if (activeAdapter === 'indexeddb') {
+    const db = await openBrowserDatabase()
+    try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); tx.objectStore(SYNC_STORE).put(stored); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('保存衝突資料失敗')) }) } finally { db.close() }
+  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...readLocalStorageSyncItems(), stored]))
+}
+
+export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged'): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const status = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
+  if (activeAdapter === 'sqlite') {
+    await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [status, new Date().toISOString(), id])
+    return
+  }
+  const items = await readAllBrowserSyncItems()
+  const next = items.map(item => item.kind === 'conflict' && item.id === id ? { ...item, status } : item)
+  await writeAllBrowserSyncItems(next)
+}
+
+async function readAllBrowserSyncItems(): Promise<SyncStoreItem[]> {
+  if (activeAdapter !== 'indexeddb') return readLocalStorageSyncItems()
+  const db = await openBrowserDatabase()
+  try { return await new Promise<SyncStoreItem[]>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readonly'), req = tx.objectStore(SYNC_STORE).getAll(); req.onsuccess = () => resolve(req.result as SyncStoreItem[]); req.onerror = () => reject(req.error ?? new Error('讀取同步資料失敗')) }) } finally { db.close() }
+}
+async function writeAllBrowserSyncItems(items: SyncStoreItem[]): Promise<void> {
+  if (activeAdapter !== 'indexeddb') { localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items)); return }
+  const db = await openBrowserDatabase()
+  try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'), store = tx.objectStore(SYNC_STORE); store.clear(); for (const item of items) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('更新同步資料失敗')) }) } finally { db.close() }
+}
+
 export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean } = {}): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
@@ -1717,6 +1961,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
       await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
+      if (!preserveGpsPoints && previous) await persistSyncChanges(previous, data)
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
@@ -1730,6 +1975,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
     if (activeAdapter === 'localstorage') {
       if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
       localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
+      if (baselineSnapshot) await persistSyncChanges(baselineSnapshot, data)
       return
     }
     if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
@@ -1741,6 +1987,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount)
     await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
+    if (!preserveExistingGpsPoints && previous) await persistSyncChanges(previous, data)
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
