@@ -13,8 +13,7 @@
 
 ## 實作方式
 
-Supabase Auth 以內部合成地址完成帳密驗證，格式為
-`<normalized-account>@accounts.logtogether.invalid`。此地址不會顯示給使用者，
+Supabase Auth 以帳號名稱的 SHA-256 雜湊產生內部合成地址（雜湊值加上 `@accounts.logtogether.invalid`）。此地址不會顯示給使用者，
 也不代表需要電子郵件信箱。帳號由受保護的 Edge Function 建立，不開放匿名註冊。
 
 資料表 `user_profiles` 保存帳號名稱、暱稱、角色及啟用狀態。
