@@ -1851,8 +1851,22 @@ export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
 export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]> {
   const now = new Date().toISOString()
   return (await listSyncQueue())
-    .filter(item => item.status === 'pending' && (!item.nextAttemptAt || item.nextAttemptAt <= now))
+    .filter(item => (item.status === 'pending' || item.status === 'failed') && (!item.nextAttemptAt || item.nextAttemptAt <= now))
     .slice(0, Math.max(1, Math.min(200, limit)))
+}
+
+export async function markSyncQueueItemUploading(id: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'uploading', last_attempt_at = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'failed')", [now, now, id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id && (entry.status === 'pending' || entry.status === 'failed')
+    ? { ...entry, status: 'uploading' as const, lastAttemptAt: now, updatedAt: now }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
 }
 
 export async function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
