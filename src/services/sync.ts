@@ -1,6 +1,7 @@
 import {
   getDueSyncQueueItems,
   markSyncQueueItemFailed,
+  markSyncQueueItemConflicted,
   markSyncQueueItemSynced,
   markSyncQueueItemUploading,
   recordSyncConflict,
@@ -62,7 +63,7 @@ export async function runManualSync(
           remoteUpdatedAt: conflict.remoteUpdatedAt,
         })
       }
-      await markSyncQueueItemFailed(item.id, '同一欄位在本機與雲端都有修改，已保存衝突內容')
+      await markSyncQueueItemConflicted(item.id, '同一欄位在本機與雲端都有修改，已保存衝突內容')
       result.conflicted += 1
     } catch (error) {
       const message = error instanceof Error ? error.message : '未知同步錯誤'
