@@ -1802,7 +1802,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
   }
   const buildEntries = (existing: SyncStoreItem[]): SyncStoreItem[] => {
     const output: SyncStoreItem[] = existing
-      .filter(item => item.kind !== 'queue' || !['pending', 'failed'].includes(item.status) ||
+      .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
         !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
       .map(item => {
         if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
