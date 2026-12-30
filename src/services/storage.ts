@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
+import { nextQueueStatusAfterConflictResolution } from './conflictResolution'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -2026,7 +2027,11 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
     try {
       await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [conflictStatus, now, id])
       if (queue) {
-        const nextStatus = resolution === 'local' || resolution === 'remote' ? 'pending' : 'conflict'
+        const remainingRows = await nativeQuery(
+          "SELECT COUNT(*) AS count FROM sync_conflicts WHERE entity_type = ? AND entity_id = ? AND status = 'unresolved'",
+          [conflict.entityType, conflict.entityId],
+        )
+        const nextStatus = nextQueueStatusAfterConflictResolution(resolution, asNumber(remainingRows[0]?.count))
         await nativeRun('UPDATE sync_queue SET status = ?, base_payload_json = ?, payload_json = ?, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?',
           [nextStatus, JSON.stringify(base), JSON.stringify(payload), now, queue.id])
       }
@@ -2037,9 +2042,19 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
   const items = await readAllBrowserSyncItems()
   const next = items.map(item => {
     if (item.kind === 'conflict' && item.id === id) return { ...item, status: conflictStatus }
+    return item
+  })
+  const remainingUnresolved = next.filter(item =>
+    item.kind === 'conflict' &&
+    item.entityType === conflict.entityType &&
+    item.entityId === conflict.entityId &&
+    item.status === 'unresolved',
+  ).length
+  const nextQueueStatus = nextQueueStatusAfterConflictResolution(resolution, remainingUnresolved)
+  const updated = next.map(item => {
     if (item.kind === 'queue' && queue && item.id === queue.id) return {
       ...item,
-      status: resolution === 'local' || resolution === 'remote' ? 'pending' as const : 'conflict' as const,
+      status: nextQueueStatus,
       basePayload: base,
       payload,
       lastError: undefined,
@@ -2048,7 +2063,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
     }
     return item
   })
-  await writeAllBrowserSyncItems(next)
+  await writeAllBrowserSyncItems(updated)
 }
 
 async function readAllBrowserSyncItems(): Promise<SyncStoreItem[]> {
