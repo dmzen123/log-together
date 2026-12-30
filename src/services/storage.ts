@@ -278,10 +278,11 @@ function normalizeAppData(value: unknown): AppData {
             sortOrder: Number.isInteger(zone.sortOrder) && zone.sortOrder >= 0 ? zone.sortOrder : index,
             syncStatus: zone.syncStatus ?? 'local',
           })),
-          members: [...new Set(members
-            .filter((member): member is string => typeof member === 'string')
-            .map(member => member.trim())
-            .filter(Boolean))],
+          // Nickname-only legacy entries are demonstration labels, not identities.
+          // Never preserve them as if they represented real case members.
+          members: Array.isArray(project.memberAccounts) && project.memberAccounts.length
+            ? [...new Set(project.memberAccounts.map(member => member.nickname.trim()).filter(Boolean))]
+            : ['目前使用者'],
         }
       }),
     records: records.map(record => ({ ...record, syncStatus: record.syncStatus ?? 'local' })),
