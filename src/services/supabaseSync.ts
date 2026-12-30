@@ -164,7 +164,6 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         case 'observation':
           await upsert('observations', observationRow(p as unknown as SurveyRecord, userId)); break
         case 'gps_track': {
-          const projectId = String(p.projectId ?? '')
           await upsert('gps_tracks', trackRow(p as unknown as GpsTrack, userId))
           await pushGpsPoints(item.entityId)
           break
@@ -188,6 +187,44 @@ export type RemoteWorkspace = {
   attendanceEvents: AttendanceEvent[]
   gpsTracks: GpsTrack[]
   photos: ObservationPhoto[]
+  gpsTrackPoints: GpsTrackPoint[]
+}
+async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
+  const objectKey = String(row.object_key ?? '')
+  let localUri = ''
+  if (objectKey) {
+    const signed = await api('/storage/v1/object/sign/observation-photos/' + objectKey.split('/').map(encodeURIComponent).join('/'), {
+      method: 'POST', body: JSON.stringify({ expiresIn: 3600 }),
+    })
+    const signedBody = await signed.json() as { signedURL?: string }
+    if (signedBody.signedURL) {
+      const url = signedBody.signedURL.startsWith('http') ? signedBody.signedURL : BASE_URL + '/storage/v1' + signedBody.signedURL
+      const blob = await (await fetch(url, { headers: { apikey: ANON_KEY } })).blob()
+      localUri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('照片下載讀取失敗'))
+        reader.onerror = () => reject(new Error('照片下載讀取失敗'))
+        reader.readAsDataURL(blob)
+      })
+    }
+  }
+  return { id: String(row.id), observationId: String(row.observation_id), localUri, mimeType: String(row.mime_type ?? 'image/jpeg'), fileSizeBytes: Number(row.file_size_bytes ?? 0), createdAt: String(row.created_at) }
+}
+async function downloadTrackPoints(trackId: string): Promise<GpsTrackPoint[]> {
+  const output: GpsTrackPoint[] = []
+  let after = -1
+  while (true) {
+    const batch = await rows('/rest/v1/gps_track_points?track_id=eq.' + encodeURIComponent(trackId) + '&sequence_no=gt.' + after + '&select=*&order=sequence_no.asc&limit=1000')
+    for (const p of batch) output.push({
+      id: String(p.id), trackId: String(p.track_id), sequenceNo: Number(p.sequence_no), recordedAt: String(p.recorded_at),
+      latitude: Number(p.latitude), longitude: Number(p.longitude),
+      altitudeM: p.altitude_m === null ? null : Number(p.altitude_m), accuracyM: p.accuracy_m === null ? null : Number(p.accuracy_m),
+      speedMps: p.speed_mps === null ? null : Number(p.speed_mps), headingDegrees: p.heading_degrees === null ? null : Number(p.heading_degrees),
+    })
+    if (batch.length < 1000) break
+    after = Number(batch[batch.length - 1].sequence_no)
+  }
+  return output
 }
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows] = await Promise.all([
@@ -216,6 +253,7 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   }))
   const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
   const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
-  const photos: ObservationPhoto[] = photoRows.map(p => ({ id: String(p.id), observationId: String(p.observation_id), localUri: '', mimeType: String(p.mime_type), fileSizeBytes: Number(p.file_size_bytes ?? 0), createdAt: String(p.created_at) }))
-  return { projects, records, attendanceEvents, gpsTracks, photos }
+  const photos: ObservationPhoto[] = await Promise.all(photoRows.map(downloadPhoto))
+  const gpsTrackPoints = (await Promise.all(trackRows.map(t => downloadTrackPoints(String(t.id))))).flat()
+  return { projects, records, attendanceEvents, gpsTracks, photos, gpsTrackPoints }
 }
