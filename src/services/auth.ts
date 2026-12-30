@@ -203,18 +203,15 @@ export async function listCaseMembers(projectId: string): Promise<CaseMemberAcco
 }
 export type AvailableCaseAccount = { user_id: string; account_name: string; nickname: string }
 
-/** Lists only profiles visible to the current account under user_profiles RLS.
- * Used for local-first case membership selection before the project exists in cloud.
- */
-export async function listVisibleApprovedAccounts(): Promise<AvailableCaseAccount[]> {
+/** Searches approved accounts through a narrow server-side RPC for local-first member assignment. */
+export async function listVisibleApprovedAccounts(searchText: string): Promise<AvailableCaseAccount[]> {
   const cached = await readCache()
   if (!cached) throw new Error('登入狀態已失效，請重新登入')
-  const query = new URLSearchParams({
-    approval_status: 'eq.approved',
-    select: 'user_id,account_name,nickname',
-    order: 'account_name.asc',
-  })
-  const response = await request(`/rest/v1/user_profiles?${query.toString()}`, {}, cached.session.access_token)
+  if (!searchText.trim()) return []
+  const response = await request('/rest/v1/rpc/search_approved_case_accounts', {
+    method: 'POST',
+    body: JSON.stringify({ p_query: searchText.trim() }),
+  }, cached.session.access_token)
   return responseJson<AvailableCaseAccount[]>(response)
 }
 
