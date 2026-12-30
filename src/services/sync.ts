@@ -40,7 +40,10 @@ export async function runManualSync(
   transport: SyncTransport,
   options: { batchSize?: number } = {},
 ): Promise<ManualSyncResult> {
-  const batch = await getDueSyncQueueItems(options.batchSize ?? 25)
+  const batch = (await getDueSyncQueueItems(options.batchSize ?? 25)).sort((a, b) => {
+    const order: Record<string, number> = { project: 0, zone: 1, observation: 2, observation_history: 3, photo: 4, attendance_event: 5, gps_track: 6 }
+    return (order[a.entityType] ?? 99) - (order[b.entityType] ?? 99) || a.createdAt.localeCompare(b.createdAt)
+  })
   const result: ManualSyncResult = { attempted: 0, uploaded: 0, conflicted: 0, failed: 0 }
   for (const item of batch) {
     result.attempted += 1
