@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 import App from '../App'
 import { AccountProfile, isAuthConfigured, restoreSession, signIn, signOut } from '../services/auth'
 import AccountManagement from './AccountManagement'
