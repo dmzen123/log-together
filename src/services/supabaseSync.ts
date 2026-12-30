@@ -2,6 +2,8 @@ import { getSyncAccessToken } from './auth'
 import {
   loadGpsTrackPointsAfter,
   appendGpsTrackPoints,
+  loadAppData,
+  saveAppData,
   type GpsTrackPoint,
   type Project,
   type SurveyRecord,
@@ -360,6 +362,17 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
     deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
   }))
   const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
+  // Parent GPS track rows must exist locally before point pages are inserted
+  // because the native SQLite GPS point table enforces a foreign key.
+  const localWorkspace = await loadAppData({ includeGpsTrackPoints: false })
+  const localTrackIds = new Set(localWorkspace.gpsTracks.map(track => track.id))
+  const newRemoteTracks = gpsTracks.filter(track => !localTrackIds.has(track.id))
+  if (newRemoteTracks.length) {
+    await saveAppData({
+      ...localWorkspace,
+      gpsTracks: [...localWorkspace.gpsTracks, ...newRemoteTracks],
+    }, { preserveGpsPoints: true, skipSyncQueue: true })
+  }
   const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
   const photos: ObservationPhoto[] = []
   for (let index = 0; index < photoRows.length; index += 5) {
