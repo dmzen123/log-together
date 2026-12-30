@@ -1737,6 +1737,42 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   return write
 }
 
+/** Bind local workspace data to the first authenticated account on this device. */
+export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountName: string } | null> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery("SELECT user_id, account_name FROM auth_device_owner WHERE id = 'current'")
+    const row = rows[0]
+    return row && typeof row.user_id === 'string' && typeof row.account_name === 'string'
+      ? { userId: row.user_id, accountName: row.account_name }
+      : null
+  }
+  if (typeof localStorage === 'undefined') return null
+  const raw = localStorage.getItem('log-together-device-owner-v1')
+  if (!raw) return null
+  try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
+}
+
+export async function bindAuthDeviceOwner(userId: string, accountName: string): Promise<void> {
+  const current = await loadAuthDeviceOwner()
+  if (current && current.userId !== userId) {
+    throw new Error(`這台裝置的本機資料已綁定帳號「${current.accountName}」。為避免不同帳號看到彼此的未同步資料，目前不允許直接切換帳號。`)
+  }
+  if (current) return
+  if (Capacitor.isNativePlatform()) {
+    await nativeRun(
+      `INSERT OR IGNORE INTO auth_device_owner (id, user_id, account_name, bound_at)
+       VALUES ('current', ?, ?, ?)`,
+      [userId, accountName, new Date().toISOString()],
+    )
+    const saved = await loadAuthDeviceOwner()
+    if (!saved || saved.userId !== userId) throw new Error('無法確認此裝置的帳號綁定，登入已取消')
+    return
+  }
+  if (typeof localStorage === 'undefined') throw new Error('No supported device identity storage is available')
+  localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+}
+
 /** Store auth tokens in SQLCipher on native devices; browser preview uses localStorage. */
 export async function loadAuthSessionCache(): Promise<string | null> {
   if (Capacitor.isNativePlatform()) {
