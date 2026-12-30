@@ -243,6 +243,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     entity_id TEXT NOT NULL,
     operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete')),
     payload_json TEXT NOT NULL,
+    base_payload_json TEXT,
     idempotency_key TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending'
       CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
