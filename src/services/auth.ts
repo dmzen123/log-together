@@ -181,3 +181,40 @@ export async function changeOwnPassword(password: string): Promise<void> {
   }, cached.session.access_token)
   await responseJson(response)
 }
+
+export type CaseMemberAccount = {
+  user_id: string
+  membership_role: 'owner' | 'admin' | 'member'
+  joined_at: string
+  user_profiles: { nickname: string; account_name: string } | null
+}
+export async function listCaseMembers(projectId: string): Promise<CaseMemberAccount[]> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入')
+  const query = new URLSearchParams({
+    project_id: `eq.${projectId}`,
+    removed_at: 'is.null',
+    select: 'user_id,membership_role,joined_at,user_profiles(nickname,account_name)',
+    order: 'joined_at.asc',
+  })
+  const response = await request(`/rest/v1/project_members?${query.toString()}`, {}, cached.session.access_token)
+  return responseJson<CaseMemberAccount[]>(response)
+}
+export async function addCaseMember(projectId: string, accountName: string, role: 'member' | 'admin'): Promise<void> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入')
+  const response = await request('/rest/v1/rpc/add_project_member', {
+    method: 'POST',
+    body: JSON.stringify({ p_project_id: projectId, p_account_name: accountName.trim(), p_membership_role: role }),
+  }, cached.session.access_token)
+  await responseJson(response)
+}
+export async function removeCaseMember(projectId: string, userId: string): Promise<void> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入')
+  const response = await request('/rest/v1/rpc/remove_project_member', {
+    method: 'POST',
+    body: JSON.stringify({ p_project_id: projectId, p_user_id: userId }),
+  }, cached.session.access_token)
+  await responseJson(response)
+}
