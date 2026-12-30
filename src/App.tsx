@@ -5,6 +5,7 @@ import type { BackgroundGeolocationPlugin } from '@capacitor-community/backgroun
 import './App.css'
 import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, recoverInterruptedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
+import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
@@ -1127,9 +1128,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const tracks = candidate.gpsTracks!
       const points = candidate.gpsTrackPoints!
       const species = candidate.speciesCatalog!
-      const uniqueIds = (items: { id: string }[]) => items.every(item => !!item && typeof item.id === 'string' && item.id.trim()) && new Set(items.map(item => item.id)).size === items.length
-      if (!uniqueIds(projects) || !uniqueIds(records) || !uniqueIds(photos) || !uniqueIds(histories) || !uniqueIds(attendance) || !uniqueIds(tracks) || !uniqueIds(points) || !uniqueIds(species)) throw new Error('invalid')
-      if (!projects.every(project => typeof project.name === 'string' && Array.isArray(project.zones) && Array.isArray(project.members) && uniqueIds(project.zones))) throw new Error('invalid')
+      if (!hasUniqueIds(projects) || !hasUniqueIds(records) || !hasUniqueIds(photos) || !hasUniqueIds(histories) || !hasUniqueIds(attendance) || !hasUniqueIds(tracks) || !hasUniqueIds(points) || !hasUniqueIds(species)) throw new Error('invalid')
+      if (!projects.every(project => typeof project.name === 'string' && Array.isArray(project.zones) && Array.isArray(project.members) && hasUniqueIds(project.zones))) throw new Error('invalid')
+      // Zone IDs are global relational primary keys, not scoped to one project.
+      if (!hasUniqueIds(projects.flatMap(project => project.zones))) throw new Error('invalid')
       const projectIds = new Set(projects.map(project => project.id))
       const zoneProjectById = new Map(projects.flatMap(project => project.zones.map(zone => [zone.id, project.id] as const)))
       const recordIds = new Set(records.map(record => record.id))
