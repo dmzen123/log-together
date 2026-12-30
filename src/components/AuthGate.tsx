@@ -4,6 +4,7 @@ import App from '../App'
 import { isAuthConfigured, isAuthPartiallyConfigured, restoreSession, signIn, signOut } from '../services/auth'
 import type { AccountProfile } from '../services/auth'
 import AccountManagement from './AccountManagement'
+import PersonalAccountSettings from './PersonalAccountSettings'
 import './auth.css'
 
 export default function AuthGate() {
@@ -15,6 +16,7 @@ export default function AuthGate() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
+  const [profileSettingsOpen, setProfileSettingsOpen] = useState(false)
 
   useEffect(() => {
     if (!isAuthConfigured) return
@@ -63,7 +65,8 @@ export default function AuthGate() {
   </form></div>
 
   return <>
-    <App profile={profile} offline={offline} onLogout={logout} onOpenAccounts={() => setAccountsOpen(true)}/>
+    <App profile={profile} offline={offline} onLogout={logout} onOpenAccounts={() => setAccountsOpen(true)} onOpenProfile={() => setProfileSettingsOpen(true)}/>
     {accountsOpen && profile.role === 'system_admin' && <AccountManagement onClose={() => setAccountsOpen(false)}/>}
+    {profileSettingsOpen && <PersonalAccountSettings profile={profile} offline={offline} onProfileChange={setProfile} onClose={() => setProfileSettingsOpen(false)}/>}
   </>
 }
