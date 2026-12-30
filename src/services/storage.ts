@@ -35,6 +35,7 @@ export type SurveyRecord = {
   projectId: string
   zoneId: string
   authorUserId?: string
+  authorNicknameSnapshot?: string
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   species: string
@@ -1188,6 +1189,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
       projectId: asString(row.project_id),
       zoneId: asString(row.zone_id),
       authorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
+      authorNicknameSnapshot: typeof row.creator_nickname_snapshot === 'string' ? row.creator_nickname_snapshot : undefined,
       species: asString(row.species_name_snapshot),
       count: asNumber(row.count_value, 1),
       latitude: typeof row.latitude === 'number' ? row.latitude : null,
@@ -1421,7 +1423,7 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           record.projectId,
           record.zoneId,
           record.authorUserId ?? 'local-user',
-          record.authorUserId ? '使用者' : '目前使用者',
+          record.authorNicknameSnapshot ?? (record.authorUserId ? '使用者' : '目前使用者'),
           matchedSpecies?.id ?? null,
           record.species,
           matchedSpecies?.scientificName ?? '',
