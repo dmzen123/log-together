@@ -285,6 +285,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS idx_attendance_sync ON attendance_events(sync_status, recorded_at)',
   'CREATE INDEX IF NOT EXISTS idx_sync_entity_map_owner_status ON sync_entity_map(owner_user_id, sync_status, entity_type)',
   'CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)',
+  'CREATE INDEX IF NOT EXISTS idx_sync_queue_retry ON sync_queue(status, next_attempt_at)',
   'CREATE INDEX IF NOT EXISTS idx_sync_conflicts_status ON sync_conflicts(status, created_at)',
 ]
 
