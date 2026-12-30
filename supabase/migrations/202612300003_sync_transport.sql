@@ -147,3 +147,6 @@ end;
 $$;
 revoke all on function public.add_project_member_by_user_id(uuid,uuid,text) from public;
 grant execute on function public.add_project_member_by_user_id(uuid,uuid,text) to authenticated;
+
+create policy observation_photo_objects_delete on storage.objects for delete to authenticated
+using (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()::text);
