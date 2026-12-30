@@ -118,13 +118,24 @@ for each row execute function public.add_project_creator_membership();
 create or replace function public.guard_project_owner_membership()
 returns trigger language plpgsql security definer set search_path = public
 as $$
+declare v_creator_user_id uuid;
 begin
+  if tg_op = 'INSERT' then
+    if new.membership_role = 'owner' then
+      select creator_user_id into v_creator_user_id from public.projects where id = new.project_id;
+      if new.user_id <> v_creator_user_id then raise exception 'Only the original case creator can be owner'; end if;
+    end if;
+    return new;
+  end if;
   if tg_op = 'DELETE' then
     if old.membership_role = 'owner' then raise exception 'The case owner membership cannot be removed'; end if;
     return old;
   end if;
   if old.membership_role = 'owner' and (new.membership_role <> 'owner' or new.removed_at is not null) then
     raise exception 'The case owner membership cannot be changed or deactivated';
+  end if;
+  if old.membership_role <> 'owner' and new.membership_role = 'owner' then
+    raise exception 'Only the original case creator can be owner';
   end if;
   if new.project_id <> old.project_id or new.user_id <> old.user_id then
     raise exception 'Project membership identity cannot be changed';
@@ -133,9 +144,8 @@ begin
 end;
 $$;
 drop trigger if exists trg_guard_project_owner_membership on public.project_members;
-create trigger trg_guard_project_owner_membership before update or delete on public.project_members
+create trigger trg_guard_project_owner_membership before insert or update or delete on public.project_members
 for each row execute function public.guard_project_owner_membership();
-
 alter table public.projects enable row level security;
 alter table public.project_members enable row level security;
 alter table public.zones enable row level security;
