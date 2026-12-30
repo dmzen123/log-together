@@ -17,7 +17,8 @@ create table if not exists public.observation_photos (
 );
 create table if not exists public.gps_tracks (
   id uuid primary key,
-  project_id uuid not null references public.projects(id) on delete restrict,
+  project_id uuid references public.projects(id) on delete restrict,
+  creator_user_id uuid not null references public.user_profiles(user_id) on delete restrict,
   name text not null,
   started_at timestamptz not null,
   ended_at timestamptz,
@@ -88,21 +89,21 @@ using (exists(select 1 from public.observations o where o.id=observation_id and 
 create policy observation_photos_write_author on public.observation_photos for all to authenticated
 using (exists(select 1 from public.observations o where o.id=observation_id and o.creator_user_id=auth.uid() and public.is_project_writable(o.project_id)))
 with check (exists(select 1 from public.observations o where o.id=observation_id and o.creator_user_id=auth.uid() and public.is_project_writable(o.project_id)));
-create policy gps_tracks_member_read on public.gps_tracks for select to authenticated using (public.is_project_member(project_id));
-create policy gps_tracks_admin_write on public.gps_tracks for all to authenticated
-using (public.is_project_admin(project_id) and public.is_project_writable(project_id))
-with check (public.is_project_admin(project_id) and public.is_project_writable(project_id));
+create policy gps_tracks_member_read on public.gps_tracks for select to authenticated using (creator_user_id=auth.uid() or (project_id is not null and public.is_project_member(project_id)));
+create policy gps_tracks_owner_write on public.gps_tracks for all to authenticated
+using (creator_user_id=auth.uid() and (project_id is null or public.is_project_writable(project_id)))
+with check (creator_user_id=auth.uid() and (project_id is null or public.is_project_member(project_id)));
 create policy gps_points_member_read on public.gps_track_points for select to authenticated
-using (exists(select 1 from public.gps_tracks t where t.id=track_id and public.is_project_member(t.project_id)));
+using (exists(select 1 from public.gps_tracks t where t.id=track_id and (t.creator_user_id=auth.uid() or (t.project_id is not null and public.is_project_member(t.project_id)))));
 create policy gps_points_admin_write on public.gps_track_points for all to authenticated
-using (exists(select 1 from public.gps_tracks t where t.id=track_id and public.is_project_admin(t.project_id) and public.is_project_writable(t.project_id)))
-with check (exists(select 1 from public.gps_tracks t where t.id=track_id and public.is_project_admin(t.project_id) and public.is_project_writable(t.project_id)));
+using (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creator_user_id=auth.uid()))
+with check (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creator_user_id=auth.uid()));
 create policy gps_progress_owner on public.gps_track_sync_progress for all to authenticated
-using (exists(select 1 from public.gps_tracks t where t.id=track_id and public.is_project_admin(t.project_id)))
-with check (exists(select 1 from public.gps_tracks t where t.id=track_id and public.is_project_admin(t.project_id)));
+using (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creator_user_id=auth.uid()))
+with check (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creator_user_id=auth.uid()));
 create policy attendance_self on public.attendance_events for all to authenticated
 using (user_id=auth.uid()) with check (user_id=auth.uid());
-create policy sync_snapshots_self on public.sync_entity_snapshots for all to authenticated using (true) with check (true);
+create policy sync_snapshots_self on public.sync_entity_snapshots for all to authenticated using (exists(select 1 from public.sync_idempotency i where i.user_id=auth.uid() and i.entity_type=entity_type and i.entity_id=entity_id)) with check (true);
 create policy sync_idempotency_self on public.sync_idempotency for all to authenticated
 using (user_id=auth.uid()) with check (user_id=auth.uid());
 
@@ -114,7 +115,7 @@ insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values ('observation-photos','observation-photos',false,10485760,array['image/jpeg','image/png','image/webp'])
 on conflict(id) do update set public=false, file_size_limit=10485760, allowed_mime_types=array['image/jpeg','image/png','image/webp'];
 create policy observation_photo_objects_read on storage.objects for select to authenticated
-using (bucket_id='observation-photos' and exists(
+using (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()::text and exists(
   select 1 from public.observations o where o.id::text=split_part(name,'/',2) and public.is_project_member(o.project_id)
 ));
 create policy observation_photo_objects_insert on storage.objects for insert to authenticated
