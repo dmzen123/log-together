@@ -40,6 +40,7 @@ export async function applyLocalDatabaseSchema(
       const names = new Set((queueColumns.values ?? []).map(row => String(row.name)))
       if (!names.has('last_attempt_at')) await database.execute('ALTER TABLE sync_queue ADD COLUMN last_attempt_at TEXT')
       if (!names.has('next_attempt_at')) await database.execute('ALTER TABLE sync_queue ADD COLUMN next_attempt_at TEXT')
+      if (!names.has('base_payload_json')) await database.execute('ALTER TABLE sync_queue ADD COLUMN base_payload_json TEXT')
     }
 
     // Upgrade older sync_queue status constraints while preserving all queued work.
@@ -56,6 +57,7 @@ export async function applyLocalDatabaseSchema(
           entity_id TEXT NOT NULL,
           operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete')),
           payload_json TEXT NOT NULL,
+          base_payload_json TEXT,
           idempotency_key TEXT NOT NULL UNIQUE,
           status TEXT NOT NULL DEFAULT 'pending'
             CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
@@ -67,8 +69,8 @@ export async function applyLocalDatabaseSchema(
           updated_at TEXT NOT NULL
         )`)
         await database.execute(`INSERT INTO sync_queue
-          (id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at)
-          SELECT id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at
+          (id, entity_type, entity_id, operation, payload_json, base_payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at)
+          SELECT id, entity_type, entity_id, operation, payload_json, base_payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at
           FROM sync_queue_legacy`)
         await database.execute('DROP TABLE sync_queue_legacy')
         await database.execute('CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)')
