@@ -135,7 +135,8 @@ Deno.serve(async (request) => {
     if (error) return json({ error: error.message }, 400);
     if (patch.approval_status === "disabled") {
       await admin.from("user_mobile_sessions").delete().eq("user_id", userId);
-      await admin.rpc("revoke_user_auth_sessions", { p_user_id: userId });
+      const { error: revokeError } = await admin.rpc("revoke_user_auth_sessions", { p_user_id: userId });
+      if (revokeError) return json({ error: revokeError.message }, 500);
     }
     return json({ success: true });
   }
@@ -154,7 +155,8 @@ Deno.serve(async (request) => {
     if (!userId || password.length < 6) return json({ error: "請提供帳號及至少 6 個字元的新密碼" }, 400);
     const { error } = await admin.auth.admin.updateUserById(userId, { password });
     if (error) return json({ error: error.message }, 400);
-    await admin.rpc("revoke_user_auth_sessions", { p_user_id: userId });
+    const { error: revokeError } = await admin.rpc("revoke_user_auth_sessions", { p_user_id: userId });
+    if (revokeError) return json({ error: revokeError.message }, 500);
     return json({ success: true });
   }
 
