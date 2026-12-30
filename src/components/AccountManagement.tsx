@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AccountRole, manageAccounts } from '../services/auth'
+import { manageAccounts } from '../services/auth'
+import type { AccountRole } from '../services/auth'
 
 type Account = { user_id: string; account_name: string; nickname: string; role: AccountRole; approval_status: 'approved' | 'pending' | 'disabled'; created_at: string }
 type Props = { onClose: () => void }
