@@ -1,6 +1,7 @@
 import { getSyncAccessToken } from './auth'
 import {
   loadGpsTrackPointsAfter,
+  appendGpsTrackPoints,
   type GpsTrackPoint,
   type Project,
   type SurveyRecord,
@@ -279,7 +280,7 @@ export type RemoteWorkspace = {
   attendanceEvents: AttendanceEvent[]
   gpsTracks: GpsTrack[]
   photos: ObservationPhoto[]
-  gpsTrackPoints: GpsTrackPoint[]
+  gpsPointCount: number
 }
 async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
   const objectKey = String(row.object_key ?? '')
@@ -302,21 +303,23 @@ async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
   }
   return { id: String(row.id), observationId: String(row.observation_id), localUri, mimeType: String(row.mime_type ?? 'image/jpeg'), fileSizeBytes: Number(row.file_size_bytes ?? 0), createdAt: String(row.created_at) }
 }
-async function downloadTrackPoints(trackId: string): Promise<GpsTrackPoint[]> {
-  const output: GpsTrackPoint[] = []
+async function downloadTrackPoints(trackId: string): Promise<number> {
+  let pointCount = 0
   let after = -1
   while (true) {
     const batch = await rows('/rest/v1/gps_track_points?track_id=eq.' + encodeURIComponent(trackId) + '&sequence_no=gt.' + after + '&select=*&order=sequence_no.asc&limit=1000')
-    for (const p of batch) output.push({
+    const mapped: GpsTrackPoint[] = batch.map(p => ({
       id: String(p.id), trackId: String(p.track_id), sequenceNo: Number(p.sequence_no), recordedAt: String(p.recorded_at),
       latitude: Number(p.latitude), longitude: Number(p.longitude),
       altitudeM: p.altitude_m === null ? null : Number(p.altitude_m), accuracyM: p.accuracy_m === null ? null : Number(p.accuracy_m),
       speedMps: p.speed_mps === null ? null : Number(p.speed_mps), headingDegrees: p.heading_degrees === null ? null : Number(p.heading_degrees),
-    })
+    }))
+    await appendGpsTrackPoints(mapped, { enqueueSync: false })
+    pointCount += mapped.length
     if (batch.length < 1000) break
     after = Number(batch[batch.length - 1].sequence_no)
   }
-  return output
+  return pointCount
 }
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, memberRows] = await Promise.all([
@@ -348,6 +351,6 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
   const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
   const photos: ObservationPhoto[] = await Promise.all(photoRows.map(downloadPhoto))
-  const gpsTrackPoints = (await Promise.all(trackRows.map(t => downloadTrackPoints(String(t.id))))).flat()
-  return { projects, records, attendanceEvents, gpsTracks, photos, gpsTrackPoints }
+  const gpsPointCounts = await Promise.all(trackRows.map(t => downloadTrackPoints(String(t.id))))
+  return { projects, records, attendanceEvents, gpsTracks, photos, gpsPointCount: gpsPointCounts.reduce((sum, count) => sum + count, 0) }
 }
