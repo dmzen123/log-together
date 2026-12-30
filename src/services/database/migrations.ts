@@ -3,7 +3,7 @@ import {
   LOCAL_DATABASE_SCHEMA,
   LOCAL_DATABASE_SEED,
   LOCAL_DATABASE_VERSION,
-} from './schema'
+} from './schema.ts'
 
 /**
  * Minimal contract shared by the SQLite adapter and schema migrator.
