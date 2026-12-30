@@ -110,6 +110,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const skipNextSyncQueueSaveRef = useRef(false)
   const syncAutoResumeRef = useRef(false)
   const syncRunningRef = useRef(false)
+  const syncResumePendingRef = useRef(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [attendanceStartDate, setAttendanceStartDate] = useState('')
@@ -242,6 +243,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     } finally {
       syncRunningRef.current = false
       setSyncRunning(false)
+      if (syncResumePendingRef.current && syncAutoResumeRef.current && profile && !offline) {
+        syncResumePendingRef.current = false
+        void retryFailedSyncQueue().then(() => startManualSync()).catch(error => setNotice(error instanceof Error ? error.message : '網路恢復後續傳失敗'))
+      }
     }
   }
   const chooseSyncConflict = async (item: SyncConflictItem, resolution: 'local' | 'remote') => {
@@ -306,7 +311,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   useEffect(() => {
     const resume = () => {
-      if (!syncAutoResumeRef.current || syncRunningRef.current || !profile || offline) return
+      if (!syncAutoResumeRef.current || !profile || offline) return
+      if (syncRunningRef.current) { syncResumePendingRef.current = true; return }
       void (async () => {
         try {
           await retryFailedSyncQueue()
