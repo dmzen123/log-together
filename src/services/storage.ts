@@ -1835,6 +1835,49 @@ export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
     .map(({ kind: _kind, ...item }) => item).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]> {
+  const now = new Date().toISOString()
+  return (await listSyncQueue())
+    .filter(item => item.status === 'pending' && (!item.nextAttemptAt || item.nextAttemptAt <= now))
+    .slice(0, Math.max(1, Math.min(200, limit)))
+}
+
+export async function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date()
+  const rows = await listSyncQueue()
+  const item = rows.find(row => row.id === id)
+  if (!item) throw new Error('找不到指定的同步項目')
+  const attemptCount = item.attemptCount + 1
+  const delayMs = Math.min(24 * 60 * 60 * 1000, 30_000 * (2 ** Math.min(attemptCount - 1, 10)))
+  const nextAttemptAt = new Date(now.getTime() + delayMs).toISOString()
+  const message = errorMessage.slice(0, 1000)
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'failed', attempt_count = ?, last_error = ?, last_attempt_at = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?",
+      [attemptCount, message, now.toISOString(), nextAttemptAt, now.toISOString(), id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
+    ? { ...entry, status: 'failed' as const, attemptCount, lastError: message, lastAttemptAt: now.toISOString(), nextAttemptAt, updatedAt: now.toISOString() }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
+}
+
+export async function markSyncQueueItemSynced(id: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'synced', last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?", [now, id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
+    ? { ...entry, status: 'synced' as const, lastError: undefined, nextAttemptAt: undefined, updatedAt: now }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
+}
+
 export async function retryFailedSyncQueue(): Promise<number> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
