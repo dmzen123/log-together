@@ -87,6 +87,12 @@ as $$
   );
 $$;
 
+create or replace function public.is_project_writable(p_project_id uuid)
+returns boolean language sql stable security definer set search_path = public
+as $
+  select exists (select 1 from public.projects p
+    where p.id = p_project_id and p.status = '進行中' and p.archived_at is null);
+$;
 create or replace function public.can_view_user_profile(p_user_id uuid)
 returns boolean language sql stable security definer set search_path = public
 as $$
@@ -182,13 +188,13 @@ create policy zones_select_members on public.zones for select to authenticated
 using (public.is_project_member(project_id));
 drop policy if exists zones_insert_admins on public.zones;
 create policy zones_insert_admins on public.zones for insert to authenticated
-with check (public.is_project_admin(project_id));
+with check (public.is_project_admin(project_id) and public.is_project_writable(project_id));
 drop policy if exists zones_update_admins on public.zones;
 create policy zones_update_admins on public.zones for update to authenticated
-using (public.is_project_admin(project_id)) with check (public.is_project_admin(project_id));
+using (public.is_project_admin(project_id) and public.is_project_writable(project_id)) with check (public.is_project_admin(project_id) and public.is_project_writable(project_id));
 drop policy if exists zones_delete_admins on public.zones;
 create policy zones_delete_admins on public.zones for delete to authenticated
-using (public.is_project_admin(project_id));
+using (public.is_project_admin(project_id) and public.is_project_writable(project_id));
 
 -- Members can read case records. Only the original author may edit or delete a record,
 -- including when the editor is a case owner/admin.
@@ -197,14 +203,14 @@ create policy observations_select_members on public.observations for select to a
 using (public.is_project_member(project_id));
 drop policy if exists observations_insert_members on public.observations;
 create policy observations_insert_members on public.observations for insert to authenticated
-with check (creator_user_id = auth.uid() and public.is_project_member(project_id));
+with check (creator_user_id = auth.uid() and public.is_project_member(project_id) and public.is_project_writable(project_id));
 drop policy if exists observations_update_author_only on public.observations;
 create policy observations_update_author_only on public.observations for update to authenticated
-using (creator_user_id = auth.uid() and public.is_project_member(project_id))
-with check (creator_user_id = auth.uid() and public.is_project_member(project_id));
+using (creator_user_id = auth.uid() and public.is_project_member(project_id) and public.is_project_writable(project_id))
+with check (creator_user_id = auth.uid() and public.is_project_member(project_id) and public.is_project_writable(project_id));
 drop policy if exists observations_delete_author_only on public.observations;
 create policy observations_delete_author_only on public.observations for delete to authenticated
-using (creator_user_id = auth.uid() and public.is_project_member(project_id));
+using (creator_user_id = auth.uid() and public.is_project_member(project_id) and public.is_project_writable(project_id));
 
 -- Permit profile names to be displayed to fellow members of the same case only.
 drop policy if exists "profile read self or system admin" on public.user_profiles;
@@ -217,9 +223,11 @@ grant select, insert, update, delete on public.zones to authenticated;
 grant select, insert, update, delete on public.observations to authenticated;
 revoke all on function public.is_project_member(uuid) from public;
 revoke all on function public.is_project_admin(uuid) from public;
+revoke all on function public.is_project_writable(uuid) from public;
 revoke all on function public.can_view_user_profile(uuid) from public;
 grant execute on function public.is_project_member(uuid) to authenticated;
 grant execute on function public.is_project_admin(uuid) to authenticated;
+grant execute on function public.is_project_writable(uuid) to authenticated;
 grant execute on function public.can_view_user_profile(uuid) to authenticated;
 
 -- Regional administrators intentionally receive no automatic cross-case access.
