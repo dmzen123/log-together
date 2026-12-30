@@ -70,3 +70,17 @@ test('reports concurrent changes to nested values', () => {
   assert.equal(result.conflicts.length, 1)
   assert.equal(result.conflicts[0].fieldName, 'gps')
 })
+
+
+test('imports cloud-only history rows without replacing local history', async () => {
+  const { mergeByIdPreservingLocal } = await import('../src/services/merge.ts')
+  const local = [{ id: 'history-local', after: { count: 2 } }]
+  const remote = [
+    { id: 'history-local', after: { count: 999 } },
+    { id: 'history-cloud', after: { count: 3 } },
+  ]
+  assert.deepEqual(mergeByIdPreservingLocal(local, remote), [
+    { id: 'history-local', after: { count: 2 } },
+    { id: 'history-cloud', after: { count: 3 } },
+  ])
+})
