@@ -2009,7 +2009,8 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
   } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...readLocalStorageSyncItems(), stored]))
 }
 
-export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged'): Promise<void> {
+export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
+  if (resolution === 'merged' && arguments.length < 3) throw new Error('合併衝突時必須提供合併後的欄位值')
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const conflict = (await listSyncConflicts()).find(item => item.id === id)
   if (!conflict) throw new Error('找不到指定的同步衝突')
@@ -2021,6 +2022,10 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
   if (resolution === 'remote') {
     base[conflict.fieldName] = conflict.remoteValue
     payload[conflict.fieldName] = conflict.remoteValue
+  }
+  if (resolution === 'merged') {
+    base[conflict.fieldName] = conflict.remoteValue
+    payload[conflict.fieldName] = mergedValue
   }
   const conflictStatus: SyncConflictItem['status'] = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
   if (activeAdapter === 'sqlite') {
