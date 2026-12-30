@@ -1587,17 +1587,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function manageMembers(project: Project) {
     if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以管理成員'); return }
-    // Projects are uploaded with their local UUID as the Supabase primary key.
-    // The sync queue is the authoritative upload status; older local project
-    // objects may still have syncStatus='local' and no remoteId after upload.
     const projectIsSynced = !!project.remoteId
       || project.syncStatus === 'synced'
       || syncQueue.some(item => item.entityType === 'project' && item.entityId === project.id && item.status === 'synced')
-    if (!projectIsSynced) {
-      setNotice('這個案件尚未同步至雲端；請先到「資料同步」完成案件上傳，再管理成員。')
-      return
-    }
-    setMemberProject({ ...project, remoteId: project.remoteId ?? project.id, syncStatus: 'synced' })
+    setMemberProject(projectIsSynced ? { ...project, remoteId: project.remoteId ?? project.id, syncStatus: 'synced' } : project)
   }
   function manageOptionMenu() {
     const choice = window.prompt('要管理哪一類選項？輸入 1 管理棲地，輸入 2 管理行為。', '1')
@@ -1666,6 +1659,23 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前版本：本機資料操作測試版</strong><br/>案件、分區、調查紀錄、打卡及 GPS 軌跡可在本機操作；Android 使用加密 SQLite，網頁預覽使用瀏覽器本機資料。Android 背景 GPS 已接入，仍需實機確認鎖屏定位與各廠牌省電行為；帳號登入與基本雲端同步已接入；其他資料類型同步及 Android 實機驗收仍在進行，請先作為測試環境使用。</span></div>
       </div>
     </main>
-  </div>{memberProject && <CaseMemberManagement projectId={memberProject.remoteId ?? memberProject.id} projectName={memberProject.name} offline={offline} onClose={() => setMemberProject(null)}/>}</>
+  </div>{memberProject && <CaseMemberManagement
+    projectId={memberProject.remoteId ?? memberProject.id}
+    projectName={memberProject.name}
+    offline={offline}
+    localMode={!memberProject.remoteId && memberProject.syncStatus !== 'synced' && !syncQueue.some(item => item.entityType === 'project' && item.entityId === memberProject.id && item.status === 'synced')}
+    localMembers={memberProject.memberAccounts ?? []}
+    onAddLocal={(account, role) => setData(prev => ({ ...prev, projects: prev.projects.map(project => project.id !== memberProject.id ? project : {
+      ...project,
+      memberAccounts: [...(project.memberAccounts ?? []), { userId: account.user_id, nickname: account.nickname, role }],
+      members: [...new Set([...(project.members ?? []), account.nickname])],
+    }) }))}
+    onRemoveLocal={userId => setData(prev => ({ ...prev, projects: prev.projects.map(project => project.id !== memberProject.id ? project : {
+      ...project,
+      memberAccounts: (project.memberAccounts ?? []).filter(member => member.userId !== userId || member.role === 'owner'),
+      members: (project.memberAccounts ?? []).filter(member => member.userId !== userId || member.role === 'owner').map(member => member.nickname),
+    }) }))}
+    onClose={() => setMemberProject(null)}
+  />}</>
 }
 export default App
