@@ -1664,7 +1664,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     projectName={memberProject.name}
     offline={offline}
     localMode={!memberProject.remoteId && memberProject.syncStatus !== 'synced' && !syncQueue.some(item => item.entityType === 'project' && item.entityId === memberProject.id && item.status === 'synced')}
-    localMembers={memberProject.memberAccounts ?? []}
+    localMembers={projects.find(project => project.id === memberProject.id)?.memberAccounts ?? memberProject.memberAccounts ?? []}
     onAddLocal={(account, role) => setData(prev => ({ ...prev, projects: prev.projects.map(project => project.id !== memberProject.id ? project : {
       ...project,
       memberAccounts: [...(project.memberAccounts ?? []), { userId: account.user_id, nickname: account.nickname, role }],
