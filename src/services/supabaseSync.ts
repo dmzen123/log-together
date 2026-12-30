@@ -149,6 +149,27 @@ async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): P
   return { payload: mergedPayload(localPayload, result.merged), conflicts: result.conflicts }
 }
 
+async function syncProjectMembers(project: Project, userId: string): Promise<void> {
+  const desired = Array.isArray(project.memberAccounts) ? project.memberAccounts : []
+  if (!desired.length) return
+  const remote = await rows('/rest/v1/project_members?project_id=eq.' + encodeURIComponent(project.id) + '&removed_at=is.null&select=user_id,membership_role')
+  const desiredIds = new Set([project.creatorUserId ?? userId, ...desired.map(member => member.userId)])
+  for (const member of desired) {
+    if (member.userId === (project.creatorUserId ?? userId)) continue
+    await api('/rest/v1/rpc/add_project_member_by_user_id', {
+      method: 'POST',
+      body: JSON.stringify({ p_project_id: project.id, p_user_id: member.userId, p_membership_role: member.role === 'admin' ? 'admin' : 'member' }),
+    })
+  }
+  for (const member of remote) {
+    const memberId = String(member.user_id)
+    if (desiredIds.has(memberId) || member.membership_role === 'owner') continue
+    await api('/rest/v1/rpc/remove_project_member', {
+      method: 'POST', body: JSON.stringify({ p_project_id: project.id, p_user_id: memberId }),
+    })
+  }
+}
+
 async function pushGpsPoints(trackId: string): Promise<void> {
   const progress = await rows('/rest/v1/gps_track_sync_progress?track_id=eq.' + encodeURIComponent(trackId) + '&select=last_sequence_no&limit=1')
   let after = Number(progress[0]?.last_sequence_no ?? -1)
@@ -224,8 +245,12 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         return { status: 'accepted' }
       }
       switch (item.entityType) {
-        case 'project':
-          await upsert('projects', projectRow(p as unknown as Project, userId)); break
+        case 'project': {
+          const project = p as unknown as Project
+          await upsert('projects', projectRow(project, userId))
+          await syncProjectMembers(project, userId)
+          break
+        }
         case 'zone':
           await upsert('zones', zoneRow(p as unknown as Zone, String(p.projectId ?? ''))); break
         case 'observation':
