@@ -1761,9 +1761,9 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
   if (!changes.length) return
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
-    const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
     await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
+      const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
       for (const change of changes) {
         const matchingPrior = priorRows.filter(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
         const prior = matchingPrior.find(row => row.status === 'conflict') ?? matchingPrior[0]
