@@ -34,6 +34,14 @@ export async function applyLocalDatabaseSchema(
       await database.execute(statement)
     }
 
+    // Add retry scheduling columns to existing sync queues without dropping pending work.
+    if (database.query) {
+      const queueColumns = await database.query("PRAGMA table_info(sync_queue)")
+      const names = new Set((queueColumns.values ?? []).map(row => String(row.name)))
+      if (!names.has('last_attempt_at')) await database.execute('ALTER TABLE sync_queue ADD COLUMN last_attempt_at TEXT')
+      if (!names.has('next_attempt_at')) await database.execute('ALTER TABLE sync_queue ADD COLUMN next_attempt_at TEXT')
+    }
+
     // Upgrade the original membership role constraint without losing existing rows.
     // Older installations allowed only 'creator' and 'member'; the current
     // account model also needs multiple case administrators.
