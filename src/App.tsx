@@ -730,9 +730,8 @@ function App() {
       }))
       const compare = (a: GpsTrackPoint, b: GpsTrackPoint) =>
         a.recordedAt.localeCompare(b.recordedAt) ||
-        a.trackId.localeCompare(b.trackId) ||
-        a.sequenceNo - b.sequenceNo ||
-        a.id.localeCompare(b.id)
+        a.trackId < b.trackId ? -1 : a.trackId > b.trackId ? 1 :
+        a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
       let written = 0
       let outputBatch: GpsTrackPoint[] = []
       while (true) {
@@ -890,7 +889,7 @@ function App() {
           }
           const last = page[page.length - 1]
           const reachedCutoff = last.sequenceNo > cutoff.sequenceNo ||
-            (last.sequenceNo === cutoff.sequenceNo && last.id.localeCompare(cutoff.id) >= 0)
+            (last.sequenceNo === cutoff.sequenceNo && last.id >= cutoff.id)
           if (reachedCutoff) break
           if (page.length < 2000) throw new Error('GPS backup ended before the saved track cutoff')
           afterSequenceNo = last.sequenceNo
