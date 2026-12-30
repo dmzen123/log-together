@@ -1870,6 +1870,7 @@ export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]>
   const now = new Date().toISOString()
   return (await listSyncQueue())
     .filter(item => (item.status === 'pending' || item.status === 'failed') && (!item.nextAttemptAt || item.nextAttemptAt <= now))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, Math.max(1, Math.min(200, limit)))
 }
 
