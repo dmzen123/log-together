@@ -54,9 +54,12 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 部署順序：
 1. 建立專用 Supabase 專案（Free 方案即可）。
 2. 依序在 SQL Editor 執行 `supabase/migrations/202612300001_account_auth.sql` 與 `supabase/migrations/202612300002_case_membership_rls.sql`。
-3. 設定 Edge Function secrets：`SUPABASE_URL`、`SUPABASE_ANON_KEY`、
-   `SUPABASE_SERVICE_ROLE_KEY`，僅在 Supabase 伺服器端設定。
-4. 部署 `manage-accounts` Edge Function。
+3. 部署 `manage-accounts` Edge Function。Supabase 會自動提供 `SUPABASE_URL`、
+   `SUPABASE_ANON_KEY` 與 `SUPABASE_SERVICE_ROLE_KEY` 等平台保留環境變數；
+   不要在 Secrets 頁面自行建立 `SUPABASE_*` 名稱，也不要把 service-role key 放進前端或 Git。
+4. 在 GitHub repository 的 Settings → Secrets and variables → Actions 新增兩個 Repository secrets：
+   `VITE_SUPABASE_URL`（專用專案 URL）及 `VITE_SUPABASE_ANON_KEY`（Supabase 公開 anon/publishable key）。
+   這兩項只供前端連線；不得使用 service-role key。
 5. 在 Supabase Dashboard 的 Authentication → Users 建立第一位使用者。若首個帳號名稱採用 `sysadmin`，Email 請填入其內部雜湊別名 `d577adc54e95f42f15de2e7c134669888b7d6fb74df97bd62cb4f5b73c281db4@accounts.logtogether.invalid`，設定初始密碼並確認使用者。其他帳號名稱會由程式自動轉換為相同規則的內部別名。
 6. 在 SQL Editor 將該使用者升為第一位系統管理員（將 Email 換成實際建立的內部帳號）：
 
@@ -68,7 +71,7 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
    ```
 
 7. 確認 RLS、手機裝置鎖定、停用帳號及至少保留一位系統管理員的行為。
-8. 再把前端登入畫面接到專案設定，完成登入、離線恢復及管理員操作的端到端測試。
+8. GitHub Pages 預覽工作流程會在編譯時讀取上述兩個 GitHub Actions secrets；缺少任一項會停止部署，正式預覽也不會退回無登入的本機模式。完成設定後重新執行預覽工作流程，再測試登入、離線恢復及管理員操作。
 
 ## 尚未宣稱完成的部分
 
