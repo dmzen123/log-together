@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from '../App'
 import { isAuthConfigured, restoreSession, signIn, signOut } from '../services/auth'
-import type { AccountProfile } from '../services/auth'
+import type { AccountProfile, isAuthPartiallyConfigured } from '../services/auth'
 import AccountManagement from './AccountManagement'
 import './auth.css'
 
@@ -46,6 +46,7 @@ export default function AuthGate() {
     setProfile(null); setOffline(false); setAccountsOpen(false)
   }
 
+  if (!isAuthConfigured && isAuthPartiallyConfigured) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><div className="auth-error">雲端設定不完整，請同時設定專案網址與公開金鑰；為避免誤用未驗證模式，已停止載入工作空間。</div></div></div>
   if (!isAuthConfigured) {
     // Until the dedicated Supabase project is configured, retain the local
     // prototype for development. This mode does not authenticate users.
