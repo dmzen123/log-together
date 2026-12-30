@@ -1,0 +1,135 @@
+-- LOG TOGETHER account foundation.
+-- Apply only to the dedicated LOG TOGETHER Supabase project.
+-- Account names are case-insensitive. Authentication uses a private synthetic
+-- email address so users sign in with account name + password, not email.
+
+create table if not exists public.user_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  account_name text not null,
+  account_name_normalized text generated always as (lower(btrim(account_name))) stored,
+  nickname text not null,
+  role text not null default 'member'
+    check (role in ('member', 'regional_admin', 'system_admin')),
+  approval_status text not null default 'approved'
+    check (approval_status in ('pending', 'approved', 'disabled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint user_profiles_account_name_not_blank check (length(btrim(account_name)) > 0),
+  constraint user_profiles_nickname_not_blank check (length(btrim(nickname)) > 0),
+  constraint user_profiles_account_name_unique unique (account_name_normalized)
+);
+
+create table if not exists public.user_mobile_sessions (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  device_id text not null,
+  claimed_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+
+create index if not exists idx_user_profiles_role_status
+  on public.user_profiles(role, approval_status);
+
+create or replace function public.is_system_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.user_profiles
+    where user_id = auth.uid()
+      and role = 'system_admin'
+      and approval_status = 'approved'
+  );
+$$;
+
+create or replace function public.claim_mobile_session(p_device_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_existing_device text;
+begin
+  if v_user_id is null or p_device_id is null or length(p_device_id) < 16 then
+    return false;
+  end if;
+
+  select device_id into v_existing_device
+  from public.user_mobile_sessions
+  where user_id = v_user_id
+  for update;
+
+  if v_existing_device is null then
+    insert into public.user_mobile_sessions(user_id, device_id)
+    values (v_user_id, p_device_id)
+    on conflict (user_id) do nothing;
+    select device_id into v_existing_device
+    from public.user_mobile_sessions where user_id = v_user_id;
+  end if;
+
+  if v_existing_device <> p_device_id then
+    return false;
+  end if;
+
+  update public.user_mobile_sessions
+  set last_seen_at = now()
+  where user_id = v_user_id and device_id = p_device_id;
+  return true;
+end;
+$$;
+
+create or replace function public.release_mobile_session()
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  delete from public.user_mobile_sessions where user_id = auth.uid();
+$$;
+
+alter table public.user_profiles enable row level security;
+alter table public.user_mobile_sessions enable row level security;
+
+drop policy if exists "profile read self or system admin" on public.user_profiles;
+create policy "profile read self or system admin"
+on public.user_profiles for select to authenticated
+using (user_id = auth.uid() or public.is_system_admin());
+
+drop policy if exists "profile update self nickname only" on public.user_profiles;
+create policy "profile update self nickname only"
+on public.user_profiles for update to authenticated
+using (user_id = auth.uid())
+with check (
+  user_id = auth.uid()
+  and role = (select p.role from public.user_profiles p where p.user_id = auth.uid())
+  and approval_status = (select p.approval_status from public.user_profiles p where p.user_id = auth.uid())
+  and account_name = (select p.account_name from public.user_profiles p where p.user_id = auth.uid())
+);
+
+drop policy if exists "system admin manage profiles" on public.user_profiles;
+create policy "system admin manage profiles"
+on public.user_profiles for all to authenticated
+using (public.is_system_admin())
+with check (public.is_system_admin());
+
+drop policy if exists "mobile session self read" on public.user_mobile_sessions;
+create policy "mobile session self read"
+on public.user_mobile_sessions for select to authenticated
+using (user_id = auth.uid());
+
+revoke all on function public.claim_mobile_session(text) from public;
+grant execute on function public.claim_mobile_session(text) to authenticated;
+revoke all on function public.release_mobile_session() from public;
+grant execute on function public.release_mobile_session() to authenticated;
+revoke all on function public.is_system_admin() from public;
+grant execute on function public.is_system_admin() to authenticated;
+
+-- IMPORTANT:
+-- 1. Create the first system administrator through the Supabase Dashboard or
+--    the admin Edge Function deployment bootstrap procedure.
+-- 2. Never expose SUPABASE_SERVICE_ROLE_KEY in the web app.
+-- 3. Existing project/observation data remains local until the later sync phase.
