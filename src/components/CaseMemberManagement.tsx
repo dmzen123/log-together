@@ -26,7 +26,7 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
 
   async function refresh() {
     if (localMode) {
-      setAvailableAccounts(await listVisibleApprovedAccounts())
+      setAvailableAccounts(accountName.trim() ? await listVisibleApprovedAccounts(accountName) : [])
       return
     }
     const [nextMembers, nextAccounts] = await Promise.all([listCaseMembers(projectId), listAvailableCaseAccounts(projectId)])
@@ -36,13 +36,26 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
   useEffect(() => {
     let active = true
     const load = localMode
-      ? listVisibleApprovedAccounts().then(accounts => { if (active) setAvailableAccounts(accounts) })
+      ? Promise.resolve().then(() => { if (active) setAvailableAccounts([]) })
       : Promise.all([listCaseMembers(projectId), listAvailableCaseAccounts(projectId)]).then(([nextMembers, nextAccounts]) => {
           if (active) { setMembers(nextMembers); setAvailableAccounts(nextAccounts) }
         })
     load.catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '讀取案件成員或可加入帳號失敗') })
     return () => { active = false }
   }, [projectId, localMode])
+
+  useEffect(() => {
+    if (!localMode || !accountName.trim() || offline) return
+    let active = true
+    const timer = window.setTimeout(() => {
+      listVisibleApprovedAccounts(accountName).then(accounts => {
+        if (active) setAvailableAccounts(accounts)
+      }).catch(reason => {
+        if (active) setError(reason instanceof Error ? reason.message : '搜尋可加入帳號失敗')
+      })
+    }, 180)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [accountName, localMode, offline])
 
   const displayedMembers = localMode
     ? localMembers.map(member => ({
