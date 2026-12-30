@@ -17,6 +17,7 @@ const config = {
   anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? '',
 }
 export const isAuthConfigured = Boolean(config.url && config.anonKey)
+export const isAuthPartiallyConfigured = Boolean(config.url || config.anonKey)
 export const isMobileDevice = Capacitor.isNativePlatform()
 
 async function readCache(): Promise<CachedAuth | null> {
@@ -85,6 +86,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   })
   const received = await responseJson<AuthSession>(response)
   const session: AuthSession = { ...received, expires_at: received.expires_at ?? Math.floor(Date.now() / 1000) + (received.expires_in ?? 3600) }
+  let phoneClaimed = false
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
     const owner = await loadAuthDeviceOwner()
@@ -92,10 +94,12 @@ export async function signIn(accountName: string, password: string): Promise<Acc
       throw new Error(`這台裝置的本機資料已綁定帳號「${owner.accountName}」，請使用原帳號或另一台裝置登入。`)
     }
     await claimPhone(session.access_token)
+    phoneClaimed = isMobileDevice
     await bindAuthDeviceOwner(profile.userId, profile.accountName)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return profile
   } catch (error) {
+    if (phoneClaimed) await request('/rest/v1/rpc/release_mobile_session', { method: 'POST', body: '{}' }, session.access_token).catch(() => undefined)
     await request('/auth/v1/logout', { method: 'POST' }, session.access_token).catch(() => undefined)
     throw error
   }
