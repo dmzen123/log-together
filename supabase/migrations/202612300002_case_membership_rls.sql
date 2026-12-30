@@ -38,7 +38,7 @@ create table if not exists public.zones (
 
 create table if not exists public.observations (
   id uuid primary key,
-  project_id uuid not null references public.projects(id) on delete cascade,
+  project_id uuid not null references public.projects(id) on delete restrict,
   zone_id uuid not null,
   creator_user_id uuid not null references public.user_profiles(user_id) on delete restrict,
   creator_nickname_snapshot text not null default '',
@@ -251,3 +251,35 @@ revoke all on function public.add_project_member(uuid, text, text) from public;
 revoke all on function public.remove_project_member(uuid, uuid) from public;
 grant execute on function public.add_project_member(uuid, text, text) to authenticated;
 grant execute on function public.remove_project_member(uuid, uuid) to authenticated;
+
+-- Keep the project identity and original creator immutable after creation.
+create or replace function public.guard_project_identity()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if new.id <> old.id or new.creator_user_id <> old.creator_user_id then
+    raise exception 'Case identity and original creator cannot be changed';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_project_identity on public.projects;
+create trigger trg_guard_project_identity before update on public.projects
+for each row execute function public.guard_project_identity();
+
+-- A record cannot be reassigned to a different case or another author.
+create or replace function public.guard_observation_identity()
+returns trigger language plpgsql set search_path = public
+as $$
+begin
+  if new.id <> old.id or new.project_id <> old.project_id or new.creator_user_id <> old.creator_user_id then
+    raise exception 'Observation identity, case, and original author cannot be changed';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists trg_guard_observation_identity on public.observations;
+create trigger trg_guard_observation_identity before update on public.observations
+for each row execute function public.guard_observation_identity();
