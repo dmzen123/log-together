@@ -369,7 +369,7 @@ export async function loadGpsTrackPoints(
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
     const rows = await nativeQuery(
-      `SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY sequence_no ASC LIMIT ? OFFSET ?`,
+      `SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY sequence_no ASC, id ASC LIMIT ? OFFSET ?`,
       [trackId, safeLimit, safeOffset],
     )
     return rows.map(row => ({
@@ -384,7 +384,7 @@ export async function loadGpsTrackPoints(
   if (typeof indexedDB === 'undefined') {
     return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
       .filter(point => point.trackId === trackId)
-      .sort((a, b) => a.sequenceNo - b.sequenceNo)
+      .sort((a, b) => a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .slice(safeOffset, safeOffset + safeLimit)
   }
   const db = await openBrowserDatabase()
@@ -442,8 +442,8 @@ export async function loadGpsTrackPointsAfter(
   if (typeof indexedDB === 'undefined') {
     return (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
       .filter(point => point.trackId === trackId && (point.sequenceNo > safeAfter ||
-        (point.sequenceNo === safeAfter && point.id.localeCompare(afterPointId) > 0)))
-      .sort((a, b) => a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
+        (point.sequenceNo === safeAfter && point.id > afterPointId)))
+      .sort((a, b) => a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .slice(0, safeLimit)
   }
   const db = await openBrowserDatabase()
@@ -518,7 +518,7 @@ export async function loadGpsTrackPointsAfterTime(
         (point.recordedAt === after.recordedAt && (point.sequenceNo > after.sequenceNo ||
           (point.sequenceNo === after.sequenceNo && point.id > after.id)))))
       .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt) ||
-        a.sequenceNo - b.sequenceNo || a.id.localeCompare(b.id))
+        a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .slice(0, safeLimit)
   }
   const db = await openBrowserDatabase()
@@ -554,7 +554,7 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
   if (Capacitor.isNativePlatform()) {
     await initializeNativeDatabase()
     const rows = await nativeQuery(
-      'SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY sequence_no DESC LIMIT 1',
+      'SELECT * FROM gps_track_points WHERE track_id = ? ORDER BY sequence_no DESC, id DESC LIMIT 1',
       [trackId],
     )
     const row = rows[0]
@@ -575,7 +575,7 @@ export async function loadGpsTrackLastPoint(trackId: string): Promise<GpsTrackPo
   if (typeof indexedDB === 'undefined') {
     const latest = (readLegacyLocalStorage()?.gpsTrackPoints ?? [])
       .filter(point => point.trackId === trackId)
-      .sort((a, b) => b.sequenceNo - a.sequenceNo)[0]
+      .sort((a, b) => b.sequenceNo - a.sequenceNo || (a.id > b.id ? -1 : a.id < b.id ? 1 : 0))[0]
     return latest ?? null
   }
   const db = await openBrowserDatabase()
