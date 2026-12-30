@@ -267,7 +267,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setSyncDownloadRunning(true)
     try {
       const remote = await downloadSupabaseWorkspace()
-      await appendGpsTrackPoints(remote.gpsTrackPoints)
+      await appendGpsTrackPoints(remote.gpsTrackPoints, { enqueueSync: false })
       const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       skipNextSyncQueueSaveRef.current = true
       setData(current => {
