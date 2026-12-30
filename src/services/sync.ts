@@ -8,45 +8,9 @@ import {
 } from './storage'
 import type { SyncQueueItem } from './storage'
 
-export type SyncFieldConflict = {
-  fieldName: string
-  localValue: unknown
-  remoteValue: unknown
-  localUpdatedAt?: string
-  remoteUpdatedAt?: string
-}
-
-
-export type ThreeWayMergeResult<T extends Record<string, unknown>> = {
-  merged: T
-  conflicts: SyncFieldConflict[]
-}
-
-/** Merge independent field edits and report only fields changed on both sides. */
-export function mergeThreeWay<T extends Record<string, unknown>>(
-  base: T,
-  local: T,
-  remote: T,
-  timestamps: { localUpdatedAt?: string; remoteUpdatedAt?: string } = {},
-): ThreeWayMergeResult<T> {
-  const merged: Record<string, unknown> = { ...remote }
-  const conflicts: SyncFieldConflict[] = []
-  const fields = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-  for (const fieldName of fields) {
-    const before = base[fieldName]
-    const localValue = local[fieldName]
-    const remoteValue = remote[fieldName]
-    const localChanged = !same(localValue, before)
-    const remoteChanged = !same(remoteValue, before)
-    if (localChanged && remoteChanged && !same(localValue, remoteValue)) {
-      conflicts.push({ fieldName, localValue, remoteValue, ...timestamps })
-    } else if (localChanged) {
-      merged[fieldName] = localValue
-    }
-  }
-  return { merged: merged as T, conflicts }
-}
+export { mergeThreeWay } from './merge'
+export type { SyncFieldConflict, ThreeWayMergeResult } from './merge'
+import type { SyncFieldConflict } from './merge'
 
 export type SyncPushResult =
   | { status: 'accepted'; remoteId?: string; serverUpdatedAt?: string }
