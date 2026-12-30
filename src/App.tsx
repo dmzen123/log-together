@@ -142,6 +142,14 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const recoveredTracks = await recoverInterruptedGpsMerges(loaded.gpsTracks)
       const recoveredData = {
         ...loaded,
+        projects: profile ? loaded.projects.map(project => ({
+          ...project,
+          creatorUserId: project.creatorUserId ?? profile.userId,
+          memberAccounts: project.memberAccounts?.length ? project.memberAccounts : [{ userId: profile.userId, nickname: profile.nickname, role: 'owner' as const }],
+          members: project.memberAccounts?.length ? project.members : [profile.nickname],
+          syncStatus: project.syncStatus ?? 'local' as const,
+        })) : loaded.projects,
+        records: profile ? loaded.records.map(record => ({ ...record, authorUserId: record.authorUserId ?? profile.userId })) : loaded.records,
         gpsTracks: recoveredTracks,
         gpsTrackPoints: loaded.gpsTrackPoints.filter(point => !pendingMergeIds.has(point.trackId)),
       }
@@ -163,7 +171,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setDataReady(true)
     })
     return () => { active = false }
-  }, [])
+  }, [profile?.userId, profile?.nickname])
 
   useEffect(() => {
     if (!dataReady || dataLoadFailed) return
@@ -177,6 +185,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const selectedProject = projects.find(p => p.id === selectedProjectId)
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
   const selectedProjectReadOnly = !!selectedProject && (selectedProject.status === '已完成' || !!selectedProject.archivedAt)
+  const canManageProject = (project: Project) => !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId && (member.role === 'owner' || member.role === 'admin')) === true
+  const canEditRecord = (record: SurveyRecord) => !profile || record.authorUserId === profile.userId
   const visibleNav = nav.filter(item => !item.admin || isAdmin)
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
   const activeRecords = records.filter(r => !r.deletedAt)
@@ -1115,6 +1125,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function saveProject() {
     if (editingProjectId) {
+      const target = projects.find(project => project.id === editingProjectId)
+      if (target && !canManageProject(target)) { setNotice('只有案件建立者或案件管理員可以修改案件'); return }
+
       const existing = projects.find(project => project.id === editingProjectId)
       if (!existing || existing.status === '已完成' || existing.archivedAt) { setNotice('案件已完成或封存，請先重新開放或還原後再修改'); return }
     }
@@ -1130,25 +1143,28 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setNotice('案件資料已更新')
     } else {
       const firstZone: Zone = { id: createId(), name: '主要調查區', sortOrder: 0 }
-      const project: Project = { id: createId(), ...dateRange, ...projectDraft, name, status: '進行中', zones: [firstZone], members: ['目前使用者'], createdAt: new Date().toISOString() }
+      const project: Project = { id: createId(), ...dateRange, ...projectDraft, name, status: '進行中', zones: [firstZone], members: profile ? [profile.nickname] : ['目前使用者'], ...(profile ? { creatorUserId: profile.userId, memberAccounts: [{ userId: profile.userId, nickname: profile.nickname, role: 'owner' as const }] } : {}), syncStatus: 'local', createdAt: new Date().toISOString() }
       setData(prev => ({ ...prev, projects: [project, ...prev.projects] }))
       setSelectedProjectId(project.id); setSelectedZoneId(firstZone.id); setNotice('案件已建立')
     }
     setProjectForm(false)
   }
   function editProject(project: Project) {
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以修改案件'); return }
     if (project.status === '已完成' || project.archivedAt) { setNotice('案件已完成或封存，請先重新開放或還原後再修改'); return }
     setEditingProjectId(project.id)
     setProjectDraft({ name: project.name, description: project.description })
     setProjectForm(true)
   }
   function toggleProjectStatus(project: Project) {
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以變更案件狀態'); return }
     if (project.archivedAt) { setNotice('請先還原封存案件'); return }
     const status = project.status === '進行中' ? '已完成' : '進行中'
     setData(prev => ({ ...prev, projects: prev.projects.map(p => p.id === project.id ? { ...p, status } : p) }))
     setNotice(status === '已完成' ? '案件已標記為完成，資料仍保留' : '案件已重新開放')
   }
   function archiveProject(project: Project) {
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以封存案件'); return }
     if (project.status !== '已完成') { setNotice('請先將案件標記為完成，再封存'); return }
     if (!window.confirm(`確定封存「${project.name}」？封存後會從一般案件列表隱藏，所有調查資料仍會保留。`)) return
     const archivedAt = new Date().toISOString()
@@ -1157,6 +1173,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setNotice('案件已封存；可在「已封存案件」中還原')
   }
   function restoreProject(project: Project) {
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以還原案件'); return }
     setData(prev => ({ ...prev, projects: prev.projects.map(item => {
       if (item.id !== project.id) return item
       const { archivedAt: _archivedAt, ...rest } = item
@@ -1165,6 +1182,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setNotice('案件已還原至我的案件')
   }
   function deleteEmptyProject(project: Project) {
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以刪除案件'); return }
     if (data.records.some(record => record.projectId === project.id)) {
       setNotice('此案件已有調查紀錄（包含已刪除紀錄），為保留資料不可直接刪除')
       return
@@ -1180,6 +1198,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function addZone() {
     if (!selectedProject) return
+    if (!canManageProject(selectedProject)) { setNotice('只有案件建立者或案件管理員可以管理分區'); return }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，請先重新開放後再調整分區'); return }
     const name = zoneName.trim()
     if (!name) { setNotice('請輸入分區名稱'); return }
@@ -1192,6 +1211,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setZoneName(''); setZoneForm(false); setNotice('分區已新增')
   }
   function renameZone(zone: Zone) {
+    if (selectedProject && !canManageProject(selectedProject)) { setNotice('只有案件建立者或案件管理員可以管理分區'); return }
     if (!selectedProject || selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，請先重新開放後再調整分區'); return }
     const name = window.prompt('請輸入新的分區名稱', zone.name)?.trim()
     if (!name || !selectedProject) return
@@ -1204,6 +1224,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function deleteZone(zone: Zone) {
     if (!selectedProject) return
+    if (!canManageProject(selectedProject)) { setNotice('只有案件建立者或案件管理員可以管理分區'); return }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，請先重新開放後再調整分區'); return }
     // Soft-deleted records also keep their zone alive so historical references remain valid.
     if (records.some(r => r.projectId === selectedProject.id && r.zoneId === zone.id)) { setNotice('此分區曾有調查紀錄（包含已刪除紀錄），依規格不可刪除'); return }
@@ -1214,6 +1235,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function moveZone(zoneId: string, direction: -1 | 1) {
     if (!selectedProject) return
+    if (!canManageProject(selectedProject)) { setNotice('只有案件建立者或案件管理員可以管理分區'); return }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，請先重新開放後再調整分區'); return }
     const sorted = [...selectedProject.zones].sort((a, b) => a.sortOrder - b.sortOrder)
     const index = sorted.findIndex(z => z.id === zoneId)
@@ -1321,6 +1343,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   function saveRecord() {
     if (!selectedProject || !selectedZone) { setNotice('請先選擇案件及分區'); return false }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，目前只能查看紀錄；重新開放後才能修改'); return false }
+    if (editingRecordId) {
+      const existingRecord = records.find(record => record.id === editingRecordId)
+      if (existingRecord && !canEditRecord(existingRecord)) { setNotice('只能修改自己建立的調查紀錄；案件管理員也不能修改其他人的紀錄'); return false }
+    }
     const amount = Number(recordDraft.count)
     const speciesName = recordDraft.species.trim()
     if (!speciesName || !Number.isInteger(amount) || amount <= 0) { setNotice('物種名稱必填，數量必須是正整數'); return false }
@@ -1340,7 +1366,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setRecordForm(false)
       return true
     } else {
-      const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...recordDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
+      const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...(profile ? { authorUserId: profile.userId } : {}), ...recordDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
       const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: record.id }))
       setData(prev => ({ ...prev, records: [record, ...prev.records], photos: [...prev.photos, ...savedPhotos] }))
       setNotice('調查紀錄已保存到此瀏覽器')
@@ -1354,6 +1380,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   function deleteRecord(record: SurveyRecord) {
     const project = projects.find(item => item.id === record.projectId)
     if (!project || project.status === '已完成' || project.archivedAt || record.deletedAt) { setNotice('案件已完成、封存或紀錄已刪除，目前不能刪除'); return }
+    if (!canEditRecord(record)) { setNotice('只能刪除自己建立的調查紀錄；案件管理員也不能刪除其他人的紀錄'); return }
     if (!window.confirm(`確定刪除「${record.species}」這筆調查紀錄？刪除後會在 24 小時內保留，之後自動清除。`)) return
     const deletedAt = new Date().toISOString()
     setData(prev => ({ ...prev, records: prev.records.map(r => r.id === record.id ? { ...r, deletedAt } : r) }))
@@ -1366,18 +1393,12 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     window.alert(`「${record.species}」修改歷史\n\n${lines}`)
   }
   function manageMembers(project: Project) {
-    // This is only a local nickname list. It does not grant access or enforce account permissions.
-    const currentMembers = project.members ?? ['目前使用者']
-    const action = window.prompt(`案件成員名單（本機示範）：輸入「新增:暱稱」或「移除:暱稱」。\n目前成員：${currentMembers.join('、')}\n注意：尚未連接真實帳號，名單不會授予資料存取權。`, '新增:')
-    if (!action) return
-    const [verb, ...rest] = action.split(':')
-    const name = rest.join(':').trim()
-    if (!name || !['新增', '移除'].includes(verb)) { setNotice('格式不正確，未變更成員'); return }
-    if (verb === '新增' && currentMembers.some(member => member.toLocaleLowerCase() === name.toLocaleLowerCase())) { setNotice('這位成員已在案件中'); return }
-    if (verb === '移除' && (name === '目前使用者' || !currentMembers.includes(name))) { setNotice('無法移除目前使用者，或找不到這位成員'); return }
-    const members = verb === '新增' ? [...currentMembers, name] : currentMembers.filter(member => member !== name)
-    setData(prev => ({ ...prev, projects: prev.projects.map(item => item.id === project.id ? { ...item, members } : item) }))
-    setNotice(`本機示範成員名單已${verb === '新增' ? '新增' : '移除'}；尚未連接真實帳號，也不會改變案件資料存取權。`)
+    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以管理成員'); return }
+    if (!project.remoteId || project.syncStatus !== 'synced') {
+      setNotice('這個案件尚未建立雲端對應資料。為避免本機示範名單被誤認為真實權限，請待專用雲端專案及案件同步功能完成後，再使用正式成員管理。')
+      return
+    }
+    setNotice('案件已具備雲端對應資料；正式成員管理介面正在接續整合。')
   }
   function manageOptionMenu() {
     const choice = window.prompt('要管理哪一類選項？輸入 1 管理棲地，輸入 2 管理行為。', '1')
@@ -1420,7 +1441,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         </>}
         {page === 'projects' && <><div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
           {projectForm && <div className="form-panel"><h3>{editingProjectId ? '修改案件' : '建立新案件'}</h3><div className="form-grid"><label>案件名稱<input value={projectDraft.name} onChange={e => setProjectDraft({ ...projectDraft, name: e.target.value })} placeholder="例如：1151012-1019 大雪山"/></label><label>案件說明（選填）<input value={projectDraft.description} onChange={e => setProjectDraft({ ...projectDraft, description: e.target.value })} placeholder="簡短說明"/></label></div><div className="form-actions"><button className="secondary-button" onClick={() => setProjectForm(false)}>取消</button><button className="primary-button" onClick={saveProject}>保存案件</button></div></div>}
-          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="row-actions">{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員（本機示範）</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{!data.records.some(record => record.projectId === p.id) && <button className="secondary-button" onClick={() => deleteEmptyProject(p)}>刪除空案件</button>}{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
+          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="row-actions">{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{!data.records.some(record => record.projectId === p.id) && <button className="secondary-button" onClick={() => deleteEmptyProject(p)}>刪除空案件</button>}{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
         </>}
         {page === 'zones' && <><div className="page-heading"><div><div className="eyebrow">PROJECT ZONES</div><h1>{selectedProject?.name ?? '案件分區'}</h1><p>選擇分區後，才能新增該分區的調查紀錄。</p></div><button className="outline-button" onClick={() => setPage('projects')}>← 返回案件</button></div>
           {selectedProject ? <><div className="section-heading"><div><h2>調查分區</h2><p>{selectedProjectReadOnly ? '案件已完成或封存，目前為唯讀狀態。' : '分區依照設定順序排列。'}</p></div><button className="primary-button" onClick={() => { setZoneName(''); setZoneForm(true) }} disabled={selectedProjectReadOnly}>＋ 新增分區</button></div>{zoneForm && <div className="form-panel"><h3>新增分區</h3><label>分區名稱<input value={zoneName} onChange={e => setZoneName(e.target.value)} placeholder="例如：大雪山基地"/></label><div className="form-actions"><button className="secondary-button" onClick={() => { setZoneName(''); setZoneForm(false) }}>取消</button><button className="primary-button" onClick={addZone}>保存分區</button></div></div>}<div className="project-list">{[...selectedProject.zones].sort((a,b) => a.sortOrder-b.sortOrder).map((z, i) => <div className="project-row" key={z.id}><div className="project-symbol">⌖</div><div className="project-info"><h3>{z.name}</h3><p>{records.filter(r => r.zoneId === z.id && !r.deletedAt).length} 筆調查紀錄</p></div><div className="row-actions"><button className="outline-button" onClick={() => { setSelectedZoneId(z.id); setPage('records') }}>進入分區 →</button><button className="secondary-button" onClick={() => moveZone(z.id, -1)} disabled={selectedProjectReadOnly || i === 0}>上移</button><button className="secondary-button" onClick={() => moveZone(z.id, 1)} disabled={selectedProjectReadOnly || i === selectedProject.zones.length - 1}>下移</button><button className="secondary-button" onClick={() => renameZone(z)} disabled={selectedProjectReadOnly}>改名</button><button className="secondary-button" onClick={() => deleteZone(z)} disabled={selectedProjectReadOnly}>刪除</button></div></div>)}</div></> : <div className="empty-panel"><p>請先從我的案件選擇案件。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
@@ -1428,7 +1449,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         {page === 'records' && <><div className="page-heading"><div><div className="eyebrow">OBSERVATION RECORDS</div><h1>調查紀錄</h1><p>{selectedProject?.name ?? '尚未選擇案件'} ／ {selectedZone?.name ?? '尚未選擇分區'}</p></div><button className="primary-button" onClick={openNewRecord} disabled={!selectedProject || !selectedZone || selectedProjectReadOnly}>＋ 新增紀錄</button></div>
           {recordForm && <div className="form-panel"><h3>{editingRecordId ? '修改調查紀錄' : '新增調查紀錄'}</h3><p className="form-context">{selectedProject?.name} ／ {selectedZone?.name}</p><div className="record-entry-grid"><label className="species-field">物種名稱<div className="species-input-row"><input list="known-species-list" value={recordDraft.species} onChange={e => { setRecordDraft({ ...recordDraft, species: e.target.value }); setUnknownSpeciesConfirmed('') }} placeholder="輸入物種名稱或學名"/><button type="button" className="outline-button" onClick={openSpeciesPicker}>分類查找</button></div><datalist id="known-species-list">{knownSpecies.map(name => <option key={name} value={name}/>)}</datalist><small>可輸入中文名或學名，也可依分類查找。</small>{recordDraft.species.trim() && !activeCatalog.some(item => item.commonName.toLowerCase() === recordDraft.species.trim().toLowerCase() || (item.scientificName && item.scientificName.toLowerCase() === recordDraft.species.trim().toLowerCase())) && !records.some(item => !item.deletedAt && item.species.toLowerCase() === recordDraft.species.trim().toLowerCase()) && <div className="unknown-species-confirm"><small>名錄中找不到「{recordDraft.species.trim()}」</small><button type="button" className="outline-button" onClick={() => { setUnknownSpeciesConfirmed(recordDraft.species.trim()); setNotice('已確認以未知物種名稱記錄；不會自動新增到正式名錄') }}>{unknownSpeciesConfirmed === recordDraft.species.trim() ? '已確認記錄此物種' : '記錄此物種'}</button></div>}</label><label className="count-field">數量<input type="number" min="1" step="1" value={recordDraft.count} onChange={e => setRecordDraft({ ...recordDraft, count: e.target.value })}/></label><label>調查日期<input type="date" value={recordDraft.surveyDate} onChange={e => setRecordDraft({ ...recordDraft, surveyDate: e.target.value })}/></label><label>調查時間<input type="time" value={recordDraft.surveyTime} onChange={e => setRecordDraft({ ...recordDraft, surveyTime: e.target.value })}/></label><label>棲地（選填）<select value={recordDraft.habitat} onChange={e => setRecordDraft({ ...recordDraft, habitat: e.target.value })}><option value="">請選擇</option>{data.habitats.map(item => <option key={item} value={item}>{item}</option>)}</select></label><label>行為（選填）<select value={recordDraft.behavior} onChange={e => setRecordDraft({ ...recordDraft, behavior: e.target.value, ...(e.target.value === '飛行' ? {} : { altitudeM: null, direction: '' }) })}><option value="">請選擇</option>{data.behaviors.map(item => <option key={item} value={item}>{item}</option>)}</select></label>{recordDraft.behavior === '飛行' && <><label>飛行海拔（公尺，選填）<input type="number" min="0" step="1" value={recordDraft.altitudeM ?? ''} onChange={e => setRecordDraft({ ...recordDraft, altitudeM: e.target.value === '' ? null : Number(e.target.value) })} placeholder="例如：120"/></label><label>飛行方向（選填）<input value={recordDraft.direction} onChange={e => setRecordDraft({ ...recordDraft, direction: e.target.value })} placeholder="例如：東北或 045°"/></label></>}</div><div className="gps-entry-row"><div><small>GPS 座標</small><strong>{recordDraft.latitude !== null && recordDraft.longitude !== null ? recordDraft.latitude.toFixed(6) + ', ' + recordDraft.longitude.toFixed(6) : '尚未定位'}</strong>{recordDraft.gpsAccuracyM !== null && <small>精度約 ±{Math.round(recordDraft.gpsAccuracyM)} 公尺</small>}</div><button type="button" className="outline-button" onClick={captureRecordGPS}>取得目前位置</button></div><label>備註（選填）<textarea value={recordDraft.notes} onChange={e => setRecordDraft({ ...recordDraft, notes: e.target.value })} rows={3}/></label><div className="record-photo-section"><div><strong>照片（選填，最多 3 張）</strong><small>照片會自動縮小至最長邊 1600px，降低本機容量；目前僅保存在這台裝置。</small></div><label className="photo-add-button">{photoProcessing ? '照片處理中…' : '＋ 加入照片'}<input type="file" accept="image/*" multiple disabled={photoProcessing || recordPhotoDraft.length >= 3} onChange={event => { void addRecordPhotos(event.target.files); event.currentTarget.value = '' }}/></label>{recordPhotoDraft.length > 0 && <div className="record-photo-grid">{recordPhotoDraft.map(photo => <div className="record-photo-item" key={photo.id}><img src={photo.localUri} alt="調查照片預覽"/><button type="button" onClick={() => removeRecordPhoto(photo.id)} aria-label="移除照片">×</button><small>{(photo.fileSizeBytes / 1024).toFixed(0)} KB</small></div>)}</div>}</div><div className="form-actions"><button className="secondary-button" onClick={finishRecordEntry}>取消</button>{editingRecordId ? <button className="primary-button" onClick={saveRecord}>保存修改</button> : <><button className="secondary-button" onClick={saveRecord}>儲存繼續</button><button className="primary-button" onClick={() => { if (saveRecord()) setRecordForm(false) }}>完成儲存</button></>}</div></div>}
           {speciesPickerOpen && <div className="form-panel species-picker"><div className="species-picker-heading"><h3>依分類查找物種</h3><button className="secondary-button" onClick={() => setSpeciesPickerOpen(false)}>關閉</button></div>{activeCatalog.length ? <><div className="species-filter-grid"><label>分類／綱<select value={speciesFilters.className} onChange={e => setSpeciesFilters({ className: e.target.value, orderName: '', family: '' })}><option value="">全部分類</option>{catalogClasses.map(value => <option key={value}>{value}</option>)}</select></label><label>目<select value={speciesFilters.orderName} onChange={e => setSpeciesFilters(prev => ({ ...prev, orderName: e.target.value, family: '' }))}><option value="">全部目</option>{catalogOrders.map(value => <option key={value}>{value}</option>)}</select></label><label>科<select value={speciesFilters.family} onChange={e => setSpeciesFilters(prev => ({ ...prev, family: e.target.value }))}><option value="">全部科</option>{catalogFamilies.map(value => <option key={value}>{value}</option>)}</select></label></div><div className="species-picker-list">{catalogMatches.map(item => <button key={item.id} className="species-choice" onClick={() => chooseCatalogSpecies(item)}><span><strong>{item.commonName}</strong><small>{[item.className, item.orderName, item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><b>選取</b></button>)}</div></> : <p className="helper-text">目前名錄尚無物種資料。管理員可先在「管理功能 → 物種名錄」新增名錄，或直接輸入未知物種名稱保存。</p>}</div>}
-          {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button>{!selectedProjectReadOnly && <><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></>}</div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>{selectedProjectReadOnly ? '案件已完成或封存，重新開放後才能新增紀錄。' : '新增第一筆物種觀察紀錄。'}</p>{!selectedProjectReadOnly && <button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button>}</div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
+          {selectedProject && selectedZone ? <div className="record-list">{projectRecords.length ? projectRecords.map(r => <div className="record-row" key={r.id}><div className="species-dot">✿</div><div className="record-info"><strong>{r.species}</strong></div><b className="record-count">{r.count}</b><div className="row-actions"><button className="secondary-button" onClick={() => showRecordHistory(r)}>修改歷史</button>{!selectedProjectReadOnly && canEditRecord(r) && <><button className="secondary-button" onClick={() => editRecord(r)}>修改</button><button className="secondary-button" onClick={() => deleteRecord(r)}>刪除</button></>}</div></div>) : <div className="empty-panel"><h3>這個分區還沒有調查紀錄</h3><p>{selectedProjectReadOnly ? '案件已完成或封存，重新開放後才能新增紀錄。' : '新增第一筆物種觀察紀錄。'}</p>{!selectedProjectReadOnly && <button className="primary-button" onClick={openNewRecord}>＋ 新增紀錄</button>}</div>}</div> : <div className="empty-panel"><p>請先選擇案件及分區。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
         </>}
         {page === 'history' && <><div className="page-heading"><div><div className="eyebrow">SPECIES OBSERVATION HISTORY</div><h1>物種歷史</h1><p>跨案件搜尋本機保存的有效調查紀錄，可依物種、案件及日期查找。</p></div><div className="history-heading-actions"><span className="history-result-count">{filteredHistoryRecords.length} 筆</span><button className="secondary-button" onClick={() => exportWorkbook('history')} disabled={!filteredHistoryRecords.length}>匯出完整 Excel (.xlsx)</button></div></div><section className="history-filter-panel"><label className="history-search-field">物種／學名／備註<input value={historySearch} onChange={event => setHistorySearch(event.target.value)} placeholder="輸入物種名稱、學名或關鍵字"/></label><label>案件<select value={historyProjectId} onChange={event => setHistoryProjectId(event.target.value)}><option value="">全部案件</option>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><label>開始日期<input type="date" value={historyStartDate} onChange={event => setHistoryStartDate(event.target.value)}/></label><label>結束日期<input type="date" value={historyEndDate} onChange={event => setHistoryEndDate(event.target.value)}/></label><button className="text-button" onClick={() => { setHistorySearch(''); setHistoryProjectId(''); setHistoryStartDate(''); setHistoryEndDate('') }}>清除條件</button></section><div className="record-list history-record-list">{filteredHistoryRecords.length ? filteredHistoryRecords.map(record => { const project = projects.find(item => item.id === record.projectId); const zone = project?.zones.find(item => item.id === record.zoneId); const catalogEntry = data.speciesCatalog.find(item => item.commonName === record.species); return <div className="history-record-row" key={record.id}><div className="species-dot">✿</div><div className="record-info"><strong>{record.species} × {record.count}</strong><small>{project?.name ?? '案件資料不存在'} ／ {zone?.name ?? '分區資料不存在'}　·　{record.surveyDate} {record.surveyTime}</small><small>{[catalogEntry?.scientificName, record.habitat, record.behavior, record.notes].filter(Boolean).join('　·　') || '沒有補充資訊'}</small><small>{record.latitude !== null && record.latitude !== undefined && record.longitude !== null && record.longitude !== undefined ? `GPS：${record.latitude.toFixed(6)}, ${record.longitude.toFixed(6)}` : '未記錄 GPS 座標'}</small></div><button className="secondary-button" onClick={() => { if (!project || !zone) { setNotice('找不到這筆紀錄所屬的案件或分區'); return } setSelectedProjectId(project.id); setSelectedZoneId(zone.id); setPage('records') }}>查看分區</button></div> }) : <div className="empty-panel"><h3>{records.some(record => !record.deletedAt) ? '找不到符合條件的紀錄' : '目前還沒有調查紀錄'}</h3><p>可清除篩選條件，或先到案件分區新增調查紀錄。</p></div>}</div></>}
         {page === 'checkins' && <><div className="page-heading"><div><div className="eyebrow">ATTENDANCE</div><h1>打卡紀錄</h1><p>每次上下班分開記錄，可在同一天多次進出。</p></div><div className="row-actions"><button className="secondary-button" onClick={() => exportWorkbook('attendance')} disabled={!filteredAttendanceEvents.length}>匯出完整 Excel (.xlsx)</button><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button></div></div><section className="attendance-filter-panel"><label>開始日期<input type="date" value={attendanceStartDate} onChange={event => setAttendanceStartDate(event.target.value)}/></label><label>結束日期<input type="date" value={attendanceEndDate} onChange={event => setAttendanceEndDate(event.target.value)}/></label><button className="text-button" onClick={() => { setAttendanceStartDate(''); setAttendanceEndDate('') }}>清除日期</button><span>顯示 {filteredAttendanceEvents.length} / {data.attendanceEvents.length} 筆</span></section><div className="record-list attendance-list">{filteredAttendanceEvents.length ? filteredAttendanceEvents.map(event => <div className="record-row" key={event.id}><div className="species-dot">◷</div><div className="record-info"><strong>{event.eventType === 'clock_in' ? '上班' : '下班'}</strong><small>{new Date(event.recordedAt).toLocaleString('zh-TW', { hour12: false })}{event.latitude !== null && event.longitude !== null ? `　·　${event.latitude.toFixed(6)}, ${event.longitude.toFixed(6)}（±${Math.round(event.accuracyM ?? 0)}m）` : '　·　未取得 GPS'}</small></div><span className="attendance-sync-status">{event.syncStatus === 'pending' ? '待同步' : event.syncStatus === 'synced' ? '已同步' : '同步失敗'}</span></div>) : <div className="empty-panel"><h3>{data.attendanceEvents.length ? '這個日期範圍沒有打卡紀錄' : '尚無打卡紀錄'}</h3><p>{data.attendanceEvents.length ? '請調整日期或清除篩選條件。' : '按上方按鈕開始記錄上下班時間。'}</p></div>}</div></>}
