@@ -270,7 +270,6 @@ function normalizeAppData(value: unknown): AppData {
         const zones = Array.isArray(project.zones)
           ? project.zones.filter(zone => !!zone && typeof zone.id === 'string' && typeof zone.name === 'string')
           : []
-        const members = Array.isArray(project.members) ? project.members : ['目前使用者']
         return {
           ...project,
           zones: zones.map((zone, index) => ({
