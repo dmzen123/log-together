@@ -12,6 +12,7 @@ test('requeues after the final local or remote field conflict is resolved', () =
   assert.equal(nextQueueStatusAfterConflictResolution('remote', 0), 'pending')
 })
 
-test('merged resolution remains blocked until an explicit supported retry path exists', () => {
-  assert.equal(nextQueueStatusAfterConflictResolution('merged', 0), 'conflict')
+test('explicit merged value can requeue after the final field conflict is resolved', () => {
+  assert.equal(nextQueueStatusAfterConflictResolution('merged', 0), 'pending')
+  assert.equal(nextQueueStatusAfterConflictResolution('merged', 1), 'conflict')
 })
