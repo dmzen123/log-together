@@ -9,6 +9,7 @@ import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
+import { mergeByIdPreservingLocal } from './services/merge'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -322,8 +323,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         for (const cloud of remote.attendanceEvents) if (!attendanceEvents.some(local => local.id === cloud.id)) attendanceEvents.push(cloud)
         const photos = [...current.photos]
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
-        const recordHistory = [...current.recordHistory]
-        for (const cloud of remote.recordHistory) if (!recordHistory.some(local => local.id === cloud.id)) recordHistory.push(cloud)
+        const recordHistory = mergeByIdPreservingLocal(current.recordHistory, remote.recordHistory)
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos, recordHistory }
       })
       const downloadedPointCounts = await loadGpsTrackPointCounts()
