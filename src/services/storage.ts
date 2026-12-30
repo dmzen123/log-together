@@ -3,7 +3,7 @@ import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 
 export type ProjectStatus = '進行中' | '已完成'
-export type Zone = { id: string; name: string; sortOrder: number }
+export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
 export type ProjectMemberRole = 'owner' | 'admin' | 'member'
 export type ProjectMemberIdentity = { userId: string; nickname: string; role: ProjectMemberRole }
 export type Project = {
@@ -35,6 +35,8 @@ export type SurveyRecord = {
   projectId: string
   zoneId: string
   authorUserId?: string
+  remoteId?: string
+  syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   species: string
   count: number
   latitude?: number | null
@@ -66,6 +68,8 @@ export type GpsTrack = {
   startedAt: string
   endedAt: string | null
   status: 'recording' | 'paused' | 'completed' | 'deleted'
+  remoteId?: string
+  syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   createdAt: string
   updatedAt: string
   deletedAt?: string
@@ -271,6 +275,7 @@ function normalizeAppData(value: unknown): AppData {
           zones: zones.map((zone, index) => ({
             ...zone,
             sortOrder: Number.isInteger(zone.sortOrder) && zone.sortOrder >= 0 ? zone.sortOrder : index,
+            syncStatus: zone.syncStatus ?? 'local',
           })),
           members: [...new Set(members
             .filter((member): member is string => typeof member === 'string')
@@ -278,7 +283,7 @@ function normalizeAppData(value: unknown): AppData {
             .filter(Boolean))],
         }
       }),
-    records,
+    records: records.map(record => ({ ...record, syncStatus: record.syncStatus ?? 'local' })),
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
