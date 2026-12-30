@@ -153,20 +153,13 @@ async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): P
 async function syncProjectMembers(project: Project, userId: string): Promise<void> {
   const desired = Array.isArray(project.memberAccounts) ? project.memberAccounts : []
   if (!desired.length) return
-  const remote = await rows('/rest/v1/project_members?project_id=eq.' + encodeURIComponent(project.id) + '&removed_at=is.null&select=user_id,membership_role')
-  const desiredIds = new Set([project.creatorUserId ?? userId, ...desired.map(member => member.userId)])
+  // Add missing members only. A local cache may not yet contain the full
+  // cloud roster, so absence from the cache must never remove a remote member.
   for (const member of desired) {
     if (member.userId === (project.creatorUserId ?? userId)) continue
     await api('/rest/v1/rpc/add_project_member_by_user_id', {
       method: 'POST',
       body: JSON.stringify({ p_project_id: project.id, p_user_id: member.userId, p_membership_role: member.role === 'admin' ? 'admin' : 'member' }),
-    })
-  }
-  for (const member of remote) {
-    const memberId = String(member.user_id)
-    if (desiredIds.has(memberId) || member.membership_role === 'owner') continue
-    await api('/rest/v1/rpc/remove_project_member', {
-      method: 'POST', body: JSON.stringify({ p_project_id: project.id, p_user_id: memberId }),
     })
   }
 }
