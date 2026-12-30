@@ -79,3 +79,21 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 - 案件成員管理與 RLS migration 尚未在真實 Supabase 專案執行或端到端驗證。
 - 前端尚未整合真實案件成員管理介面及本機／雲端案件資料同步。
 - 本機既有案件資料仍沒有可靠的真實 user ID 對應；不可在未完成帳號綁定及資料遷移前，直接開啟雲端 RLS 同步。
+
+
+## Local account ownership and case permissions
+
+The local workspace now carries stable account identity fields instead of treating display names as authorization:
+
+- Each case stores `creatorUserId` and case membership identities (`userId`, nickname snapshot, and `owner/admin/member` role).
+- Each observation stores `authorUserId`. Only that author can edit or delete the observation; a case owner or administrator does not gain permission to edit another person's record.
+- Existing local prototype data is assigned to the first authenticated account on the device. Legacy `local-user` and nickname-only demonstration members are converted to that account's owner identity; nickname strings never grant access.
+- The device-owner binding remains in place. A different account cannot open the same device workspace, preventing unsynchronized local observations from leaking across accounts.
+- Local case lists and history are filtered by authenticated membership. Case and zone management is limited to the creator or case administrators.
+- Case member UI and authenticated RPC client are implemented for cloud-backed cases. The action remains unavailable for local-only cases until a dedicated LOG TOGETHER Supabase project exists and that case has been synced. The local demonstration nickname prompt has been removed.
+
+## Manual-sync data foundation
+
+The local relational schema now includes `sync_entity_map`, alongside the existing `sync_queue` and `sync_conflicts` tables. It records entity type, local ID, remote ID, owning account, local revision, last-synced revision, server timestamp, and sync state. Case, zone, and observation IDs remain stable UUIDs so later manual sync can preserve relationships.
+
+This is a data foundation only: upload/download, conflict resolution UI, and cloud case membership activation are not enabled until the dedicated project and sync workflow are configured.
