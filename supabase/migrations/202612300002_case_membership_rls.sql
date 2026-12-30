@@ -123,8 +123,8 @@ begin
     if old.membership_role = 'owner' then raise exception 'The case owner membership cannot be removed'; end if;
     return old;
   end if;
-  if old.membership_role = 'owner' and new.membership_role <> 'owner' then
-    raise exception 'The case owner role cannot be changed';
+  if old.membership_role = 'owner' and (new.membership_role <> 'owner' or new.removed_at is not null) then
+    raise exception 'The case owner membership cannot be changed or deactivated';
   end if;
   if new.project_id <> old.project_id or new.user_id <> old.user_id then
     raise exception 'Project membership identity cannot be changed';
@@ -197,7 +197,7 @@ create policy observations_delete_author_only on public.observations for delete 
 using (creator_user_id = auth.uid() and public.is_project_member(project_id));
 
 -- Permit profile names to be displayed to fellow members of the same case only.
-drop policy if exists profile read self or system admin on public.user_profiles;
+drop policy if exists "profile read self or system admin" on public.user_profiles;
 create policy profile_read_self_admin_or_case_colleagues on public.user_profiles for select to authenticated
 using (public.can_view_user_profile(user_id));
 
@@ -214,3 +214,40 @@ grant execute on function public.can_view_user_profile(uuid) to authenticated;
 
 -- Regional administrators intentionally receive no automatic cross-case access.
 -- System-account administration remains separate from case membership.
+-- Case admins add accounts by account name; lookup stays server-side and case-scoped.
+create or replace function public.add_project_member(p_project_id uuid, p_account_name text, p_membership_role text default 'member')
+returns uuid language plpgsql security definer set search_path = public
+as $$
+declare v_user_id uuid;
+begin
+  if not public.is_project_admin(p_project_id) then raise exception 'Only case administrators can manage members'; end if;
+  if p_membership_role not in ('member', 'admin') then raise exception 'Invalid membership role'; end if;
+  select user_id into v_user_id from public.user_profiles
+    where account_name_normalized = lower(btrim(p_account_name)) and approval_status = 'approved';
+  if v_user_id is null then raise exception 'Account not found or not active'; end if;
+  insert into public.project_members(project_id, user_id, membership_role, removed_at)
+  values (p_project_id, v_user_id, p_membership_role, null)
+  on conflict (project_id, user_id) do update
+    set membership_role = case when project_members.membership_role = 'owner' then 'owner' else excluded.membership_role end,
+        removed_at = null;
+  return v_user_id;
+end;
+$$;
+
+create or replace function public.remove_project_member(p_project_id uuid, p_user_id uuid)
+returns boolean language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.is_project_admin(p_project_id) then raise exception 'Only case administrators can manage members'; end if;
+  if exists (select 1 from public.project_members where project_id = p_project_id and user_id = p_user_id and membership_role = 'owner') then
+    raise exception 'The case owner cannot be removed';
+  end if;
+  update public.project_members set removed_at = now()
+    where project_id = p_project_id and user_id = p_user_id and removed_at is null;
+  return found;
+end;
+$$;
+revoke all on function public.add_project_member(uuid, text, text) from public;
+revoke all on function public.remove_project_member(uuid, uuid) from public;
+grant execute on function public.add_project_member(uuid, text, text) to authenticated;
+grant execute on function public.remove_project_member(uuid, uuid) to authenticated;
