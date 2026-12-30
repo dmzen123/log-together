@@ -82,7 +82,9 @@ Deno.serve(async (request) => {
       .eq("account_name_normalized", normalized).maybeSingle();
     if (duplicate) return json({ error: "這個帳號已經存在" }, 409);
 
-    const syntheticEmail = `${normalized}@accounts.logtogether.invalid`;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+    const alias = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+    const syntheticEmail = `${alias}@accounts.logtogether.invalid`;
     const { data: created, error: createError } = await admin.auth.admin.createUser({
       email: syntheticEmail,
       password,
