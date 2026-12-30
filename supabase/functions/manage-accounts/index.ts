@@ -112,8 +112,21 @@ Deno.serve(async (request) => {
     if (["member", "regional_admin", "system_admin"].includes(String(input.role))) patch.role = String(input.role);
     if (["approved", "disabled"].includes(String(input.approvalStatus))) patch.approval_status = String(input.approvalStatus);
     if (!userId || !Object.keys(patch).length) return json({ error: "No valid account changes supplied" }, 400);
-    if (userId === authData.user.id && patch.approval_status === "disabled") {
-      return json({ error: "不可停用目前登入中的系統管理員帳號" }, 400);
+    const { data: targetProfile } = await admin.from("user_profiles")
+      .select("role, approval_status").eq("user_id", userId).maybeSingle();
+    if (!targetProfile) return json({ error: "找不到這個帳號" }, 404);
+    if (userId === authData.user.id && (
+      patch.approval_status === "disabled" || (patch.role && patch.role !== "system_admin")
+    )) {
+      return json({ error: "不可停用或降級目前登入中的系統管理員帳號" }, 400);
+    }
+    const removesAdmin = targetProfile.role === "system_admin" &&
+      (patch.role && patch.role !== "system_admin" || patch.approval_status === "disabled");
+    if (removesAdmin) {
+      const { count } = await admin.from("user_profiles")
+        .select("user_id", { count: "exact", head: true })
+        .eq("role", "system_admin").eq("approval_status", "approved");
+      if ((count ?? 0) <= 1) return json({ error: "至少必須保留一個啟用中的系統管理員" }, 400);
     }
     patch.updated_at = new Date().toISOString();
     const { error } = await admin.from("user_profiles").update(patch).eq("user_id", userId);
