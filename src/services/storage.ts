@@ -665,6 +665,10 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
     return
   }
+  if (typeof indexedDB === 'undefined') {
+    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+    return
+  }
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
@@ -1746,6 +1750,11 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
     return row && typeof row.user_id === 'string' && typeof row.account_name === 'string'
       ? { userId: row.user_id, accountName: row.account_name }
       : null
+  }
+  if (typeof indexedDB === 'undefined') {
+    const raw = localStorage.getItem('log-together-device-owner-v1')
+    if (!raw) return null
+    try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
   }
   const db = await openBrowserDatabase()
   try {
