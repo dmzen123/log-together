@@ -54,3 +54,16 @@ export function mergeThreeWay<T extends Record<string, unknown>>(
   }
   return { merged: merged as T, conflicts }
 }
+
+/** Import remote rows by stable ID without overwriting an existing local copy. */
+export function mergeByIdPreservingLocal<T extends { id: string }>(local: T[], remote: T[]): T[] {
+  const merged = [...local]
+  const knownIds = new Set(local.map(item => item.id))
+  for (const item of remote) {
+    if (!knownIds.has(item.id)) {
+      merged.push(item)
+      knownIds.add(item.id)
+    }
+  }
+  return merged
+}
