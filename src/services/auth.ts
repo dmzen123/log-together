@@ -201,6 +201,16 @@ export async function listCaseMembers(projectId: string): Promise<CaseMemberAcco
   const response = await request(`/rest/v1/project_members?${query.toString()}`, {}, cached.session.access_token)
   return responseJson<CaseMemberAccount[]>(response)
 }
+export type AvailableCaseAccount = { user_id: string; account_name: string; nickname: string }
+export async function listAvailableCaseAccounts(projectId: string): Promise<AvailableCaseAccount[]> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入')
+  const response = await request('/rest/v1/rpc/list_available_case_accounts', {
+    method: 'POST',
+    body: JSON.stringify({ p_project_id: projectId }),
+  }, cached.session.access_token)
+  return responseJson<AvailableCaseAccount[]>(response)
+}
 export async function addCaseMember(projectId: string, accountName: string, role: 'member' | 'admin'): Promise<void> {
   const cached = await readCache()
   if (!cached) throw new Error('登入狀態已失效，請重新登入')
