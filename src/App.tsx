@@ -282,7 +282,13 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           const keepLocal = pendingKeys.has('project:' + local.id)
           return {
             ...(keepLocal ? local : { ...local, ...cloud }),
-            zones: [...local.zones, ...cloud.zones.filter(zone => !local.zones.some(existing => existing.id === zone.id))],
+            zones: [
+              ...local.zones.map(zone => {
+                const remoteZone = cloud.zones.find(item => item.id === zone.id)
+                return remoteZone && !pendingKeys.has('zone:' + zone.id) ? remoteZone : zone
+              }),
+              ...cloud.zones.filter(zone => !local.zones.some(existing => existing.id === zone.id)),
+            ],
             memberAccounts: cloud.memberAccounts?.length ? cloud.memberAccounts : local.memberAccounts,
             members: cloud.members?.length ? cloud.members : local.members,
           }
@@ -295,7 +301,11 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           else if (!pendingKeys.has('observation:' + cloud.id)) records[index] = cloud
         }
         const gpsTracks = [...current.gpsTracks]
-        for (const cloud of remote.gpsTracks) if (!gpsTracks.some(local => local.id === cloud.id)) gpsTracks.push(cloud)
+        for (const cloud of remote.gpsTracks) {
+          const index = gpsTracks.findIndex(local => local.id === cloud.id)
+          if (index < 0) gpsTracks.push(cloud)
+          else if (!pendingKeys.has('gps_track:' + cloud.id)) gpsTracks[index] = cloud
+        }
         const attendanceEvents = [...current.attendanceEvents]
         for (const cloud of remote.attendanceEvents) if (!attendanceEvents.some(local => local.id === cloud.id)) attendanceEvents.push(cloud)
         const photos = [...current.photos]
