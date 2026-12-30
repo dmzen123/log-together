@@ -61,6 +61,24 @@ end $$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
 update public.observations set notes = 'author edit' where id = '40000000-0000-4000-8000-000000000001';
+-- Completed cases are read-only until a case administrator reopens them.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+update public.projects set status = '已完成' where id = '20000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+do $case$ declare affected integer; begin
+  update public.observations set notes = 'must be blocked' where id = '40000000-0000-4000-8000-000000000001';
+  get diagnostics affected = row_count;
+  if affected <> 0 then raise exception 'Completed case allowed observation edits'; end if;
+end $case$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+update public.projects set status = '進行中' where id = '20000000-0000-4000-8000-000000000001';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000003', true);
+update public.observations set notes = 'author edit after reopen' where id = '40000000-0000-4000-8000-000000000001';
+
 
 -- A non-member sees no case data.
 set local role authenticated;
