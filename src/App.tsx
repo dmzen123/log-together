@@ -272,7 +272,6 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setSyncDownloadRunning(true)
     try {
       const remote = await downloadSupabaseWorkspace()
-      await appendGpsTrackPoints(remote.gpsTrackPoints, { enqueueSync: false })
       const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       skipNextSyncQueueSaveRef.current = true
       setData(current => {
@@ -303,7 +302,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos }
       })
-      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsTrackPoints.length} 個 GPS 座標、${remote.photos.length} 張照片。`)
+      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。`)
       await refreshSyncStatus()
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '下載雲端資料失敗')
