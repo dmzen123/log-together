@@ -87,9 +87,22 @@ returns void
 language sql
 security definer
 set search_path = public
-as $$
+as $
   delete from public.user_mobile_sessions where user_id = auth.uid();
-$$;
+$;
+
+-- Server-only revocation of all refresh sessions for an account.
+-- The Edge Function verifies the calling system administrator before invoking it.
+create or replace function public.revoke_user_auth_sessions(p_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $
+begin
+  delete from auth.sessions where user_id = p_user_id;
+end;
+$;
 
 alter table public.user_profiles enable row level security;
 alter table public.user_mobile_sessions enable row level security;
@@ -149,6 +162,8 @@ revoke all on function public.claim_mobile_session(text) from public;
 grant execute on function public.claim_mobile_session(text) to authenticated;
 revoke all on function public.release_mobile_session() from public;
 grant execute on function public.release_mobile_session() to authenticated;
+revoke all on function public.revoke_user_auth_sessions(uuid) from public, anon, authenticated;
+grant execute on function public.revoke_user_auth_sessions(uuid) to service_role;
 revoke all on function public.is_system_admin() from public;
 grant execute on function public.is_system_admin() to authenticated;
 
