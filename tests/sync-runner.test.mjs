@@ -129,7 +129,7 @@ test('manual sync orders every supported entity and reverses dependency order fo
     'photo-create',
     'attendance-create',
     'track-create',
-    'track-delete',
+    'gps-delete',
     'attendance-delete',
     'photo-delete',
     'history-delete',
