@@ -89,10 +89,10 @@ $$;
 
 create or replace function public.is_project_writable(p_project_id uuid)
 returns boolean language sql stable security definer set search_path = public
-as $
+as $$
   select exists (select 1 from public.projects p
     where p.id = p_project_id and p.status = '進行中' and p.archived_at is null);
-$;
+$$;
 create or replace function public.can_view_user_profile(p_user_id uuid)
 returns boolean language sql stable security definer set search_path = public
 as $$
