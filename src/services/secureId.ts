@@ -5,7 +5,7 @@ type SecureCrypto = Pick<Crypto, 'randomUUID' | 'getRandomValues'>
  * Never fall back to Math.random: IDs are used for local ownership and sync
  * idempotency, where collisions could associate or overwrite the wrong data.
  */
-export function createSecureId(cryptoApi: SecureCrypto | undefined = globalThis.crypto): string {
+export function createSecureId(cryptoApi: SecureCrypto | null = globalThis.crypto): string {
   if (cryptoApi?.randomUUID) return cryptoApi.randomUUID()
   if (!cryptoApi?.getRandomValues) {
     throw new Error('安全亂數產生器不可用，為避免資料識別碼重複，已停止建立新資料')
