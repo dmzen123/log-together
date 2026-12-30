@@ -1988,7 +1988,7 @@ async function writeAllBrowserSyncItems(items: SyncStoreItem[]): Promise<void> {
   try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'), store = tx.objectStore(SYNC_STORE); store.clear(); for (const item of items) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('更新同步資料失敗')) }) } finally { db.close() }
 }
 
-export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean } = {}): Promise<void> {
+export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean; skipSyncQueue?: boolean } = {}): Promise<void> {
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
     const baselineSnapshot = lastPersistedNativeSnapshot
@@ -2046,7 +2046,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
       await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
-      if (!preserveGpsPoints && previous) await persistSyncChanges(previous, data)
+      if (!preserveGpsPoints && previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
@@ -2060,7 +2060,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
     if (activeAdapter === 'localstorage') {
       if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
       localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
-      if (baselineSnapshot) await persistSyncChanges(baselineSnapshot, data)
+      if (baselineSnapshot && !options.skipSyncQueue) await persistSyncChanges(baselineSnapshot, data)
       return
     }
     if (activeAdapter !== 'indexeddb') throw new Error('Local storage has not been initialized')
@@ -2072,7 +2072,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount)
     await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
-    if (!preserveExistingGpsPoints && previous) await persistSyncChanges(previous, data)
+    if (!preserveExistingGpsPoints && previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
