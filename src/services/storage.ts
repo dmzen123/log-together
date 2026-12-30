@@ -2046,7 +2046,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
       await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
-      if (!preserveGpsPoints && previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+      if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
@@ -2072,7 +2072,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount)
     await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
-    if (!preserveExistingGpsPoints && previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+    if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
