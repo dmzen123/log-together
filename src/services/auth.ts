@@ -218,3 +218,11 @@ export async function removeCaseMember(projectId: string, userId: string): Promi
   }, cached.session.access_token)
   await responseJson(response)
 }
+
+
+/** Returns the current authenticated access token for the sync transport. */
+export async function getSyncAccessToken(): Promise<string> {
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效，請重新登入後同步')
+  return cached.session.access_token
+}
