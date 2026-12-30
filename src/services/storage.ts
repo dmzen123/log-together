@@ -1671,7 +1671,7 @@ export type SyncQueueItem = {
   operation: 'create' | 'update' | 'delete'
   payload: unknown
   idempotencyKey: string
-  status: 'pending' | 'uploading' | 'synced' | 'failed'
+  status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict'
   attemptCount: number
   lastError?: string
   lastAttemptAt?: string
@@ -1888,6 +1888,20 @@ export async function markSyncQueueItemFailed(id: string, errorMessage: string):
   const all = await readAllBrowserSyncItems()
   const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
     ? { ...entry, status: 'failed' as const, attemptCount, lastError: message, lastAttemptAt: now.toISOString(), nextAttemptAt, updatedAt: now.toISOString() }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
+}
+
+export async function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'conflict', last_error = ?, updated_at = ? WHERE id = ?", [message.slice(0, 1000), now, id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
+    ? { ...entry, status: 'conflict' as const, lastError: message.slice(0, 1000), updatedAt: now }
     : entry)
   await writeAllBrowserSyncItems(updated)
 }
