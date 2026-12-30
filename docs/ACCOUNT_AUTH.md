@@ -37,8 +37,18 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 3. 設定 Edge Function secrets：`SUPABASE_URL`、`SUPABASE_ANON_KEY`、
    `SUPABASE_SERVICE_ROLE_KEY`，僅在 Supabase 伺服器端設定。
 4. 部署 `manage-accounts` Edge Function。
-5. 建立第一個 system_admin，並確認 RLS、手機裝置鎖定與停用帳號行為。
-6. 再把前端登入畫面接到專案設定，完成登入、離線恢復及管理員操作的端到端測試。
+5. 在 Supabase Dashboard 的 Authentication → Users 建立第一位使用者，Email 填入內部格式（例如 `sysadmin@accounts.logtogether.invalid`），設定初始密碼並確認使用者。
+6. 在 SQL Editor 將該使用者升為第一位系統管理員（將 Email 換成實際建立的內部帳號）：
+
+   ```sql
+   insert into public.user_profiles (user_id, account_name, nickname, role, approval_status)
+   select id, 'sysadmin', 'sysadmin', 'system_admin', 'approved'
+   from auth.users
+   where email = 'sysadmin@accounts.logtogether.invalid';
+   ```
+
+7. 確認 RLS、手機裝置鎖定、停用帳號及至少保留一位系統管理員的行為。
+8. 再把前端登入畫面接到專案設定，完成登入、離線恢復及管理員操作的端到端測試。
 
 ## 尚未宣稱完成的部分
 
