@@ -21,7 +21,7 @@ Supabase Auth 以內部合成地址完成帳密驗證，格式為
 `user_mobile_sessions` 以每位使用者一筆資料鎖定手機裝置；第二台不同手機
 無法取得使用權，必須先在原手機登出或由系統管理員清除舊裝置登入狀態。
 
-Edge Function `manage-accounts` 只允許已啟用的 system_admin 呼叫，
+Android 的登入工作階段會存入 SQLCipher 加密資料庫的獨立 `auth_session` 表；瀏覽器預覽則使用瀏覽器本機儲存。離線使用只允許曾成功登入並保存授權資料的裝置。\n\nEdge Function `manage-accounts` 只允許已啟用的 system_admin 呼叫，
 並使用伺服器端 service-role key 建立帳號、調整狀態及重設密碼。
 service-role key 絕不可放進前端環境變數或提交到 Git。
 
@@ -44,6 +44,6 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 
 - 尚未連接真實 Supabase 專案。
 - 尚未部署 Edge Function 或執行 SQL migration。
-- 尚未完成前端登入閘門、帳號管理畫面及離線授權快取。
+- 前端登入閘門、帳號管理畫面及離線授權快取已有初版程式；仍待專案設定與端到端測試。
 - 尚未完成第二台手機拒絕登入的實際測試。
 - 本機既有案件資料仍沒有可靠的真實 user ID 對應；不可在未完成帳號綁定及資料遷移前，直接開啟雲端 RLS 同步。
