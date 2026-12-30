@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { loadAuthSessionCache, saveAuthSessionCache } from './storage'
 
 export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
 export type AccountProfile = {
@@ -10,7 +11,6 @@ export type AccountProfile = {
 }
 type AuthSession = { access_token: string; refresh_token: string; expires_at?: number; user: { id: string } }
 type CachedAuth = { session: AuthSession; profile: AccountProfile; savedAt: string }
-const SESSION_KEY = 'log-together-auth-v1'
 const DEVICE_KEY = 'log-together-device-v1'
 const config = {
   url: (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, ''),
@@ -19,15 +19,14 @@ const config = {
 export const isAuthConfigured = Boolean(config.url && config.anonKey)
 export const isMobileDevice = Capacitor.isNativePlatform()
 
-function readCache(): CachedAuth | null {
+async function readCache(): Promise<CachedAuth | null> {
   try {
-    const value = localStorage.getItem(SESSION_KEY)
+    const value = await loadAuthSessionCache()
     return value ? JSON.parse(value) as CachedAuth : null
   } catch { return null }
 }
-function writeCache(value: CachedAuth | null): void {
-  if (value) localStorage.setItem(SESSION_KEY, JSON.stringify(value))
-  else localStorage.removeItem(SESSION_KEY)
+async function writeCache(value: CachedAuth | null): Promise<void> {
+  await saveAuthSessionCache(value ? JSON.stringify(value) : null)
 }
 function deviceId(): string {
   let value = localStorage.getItem(DEVICE_KEY)
@@ -85,7 +84,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
     await claimPhone(session.access_token)
-    writeCache({ session, profile, savedAt: new Date().toISOString() })
+    await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return profile
   } catch (error) {
     await request('/auth/v1/logout', { method: 'POST' }, session.access_token).catch(() => undefined)
@@ -93,7 +92,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   }
 }
 export async function restoreSession(): Promise<{ profile: AccountProfile; offline: boolean } | null> {
-  const cached = readCache()
+  const cached = await readCache()
   if (!cached) return null
   try {
     let session = cached.session
@@ -116,22 +115,22 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
       // their cached identity. No new account or privilege can be created offline.
       if (cached.profile.approvalStatus === 'approved') return { profile: cached.profile, offline: true }
     }
-    writeCache(null)
+    await writeCache(null)
     throw error
   }
 }
 export async function signOut(): Promise<void> {
-  const cached = readCache()
+  const cached = await readCache()
   if (cached) {
     if (isMobileDevice) {
       await request('/rest/v1/rpc/release_mobile_session', { method: 'POST', body: '{}' }, cached.session.access_token).catch(() => undefined)
     }
     await request('/auth/v1/logout', { method: 'POST' }, cached.session.access_token).catch(() => undefined)
   }
-  writeCache(null)
+  await writeCache(null)
 }
 export async function manageAccounts<T = unknown>(body: Record<string, unknown>): Promise<T> {
-  const cached = readCache()
+  const cached = await readCache()
   if (!cached) throw new Error('請先登入系統管理員帳號')
   const response = await request('/functions/v1/manage-accounts', {
     method: 'POST',
@@ -140,7 +139,7 @@ export async function manageAccounts<T = unknown>(body: Record<string, unknown>)
   return responseJson<T>(response)
 }
 export async function changeOwnPassword(password: string): Promise<void> {
-  const cached = readCache()
+  const cached = await readCache()
   if (!cached) throw new Error('登入狀態已失效')
   if (password.length < 6) throw new Error('密碼至少需要 6 個字元')
   const response = await request('/auth/v1/user', {
