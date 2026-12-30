@@ -42,6 +42,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install
+      - name: Build web assets for Capacitor
+        run: npm run build
       - name: Register Capacitor Android plugins
         run: npx cap sync android
       - name: Build Android debug APK
