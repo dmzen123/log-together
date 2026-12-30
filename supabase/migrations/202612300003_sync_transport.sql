@@ -57,6 +57,7 @@ create table if not exists public.attendance_events (
   created_at timestamptz not null default now()
 );
 create table if not exists public.sync_entity_snapshots (
+  owner_user_id uuid not null references public.user_profiles(user_id) on delete cascade,
   entity_type text not null,
   entity_id uuid not null,
   payload_json jsonb not null,
@@ -103,7 +104,7 @@ using (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creato
 with check (exists(select 1 from public.gps_tracks t where t.id=track_id and t.creator_user_id=auth.uid()));
 create policy attendance_self on public.attendance_events for all to authenticated
 using (user_id=auth.uid()) with check (user_id=auth.uid());
-create policy sync_snapshots_self on public.sync_entity_snapshots for all to authenticated using (exists(select 1 from public.sync_idempotency i where i.user_id=auth.uid() and i.entity_type=entity_type and i.entity_id=entity_id)) with check (true);
+create policy sync_snapshots_self on public.sync_entity_snapshots for all to authenticated using (owner_user_id=auth.uid()) with check (owner_user_id=auth.uid());
 create policy sync_idempotency_self on public.sync_idempotency for all to authenticated
 using (user_id=auth.uid()) with check (user_id=auth.uid());
 
