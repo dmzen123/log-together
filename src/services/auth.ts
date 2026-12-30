@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { createSecureId } from './secureId'
 import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, saveAuthSessionCache } from './storage'
 
 export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
@@ -32,7 +33,7 @@ async function writeCache(value: CachedAuth | null): Promise<void> {
 function deviceId(): string {
   let value = localStorage.getItem(DEVICE_KEY)
   if (!value) {
-    value = globalThis.crypto?.randomUUID?.() ?? `device-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    value = createSecureId()
     localStorage.setItem(DEVICE_KEY, value)
   }
   return value
