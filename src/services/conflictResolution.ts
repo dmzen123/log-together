@@ -8,3 +8,21 @@ export function nextQueueStatusAfterConflictResolution(
 ): ConflictQueueStatus {
   return remainingUnresolved <= 0 ? 'pending' : 'conflict'
 }
+
+export type ConflictedQueueItem = {
+  operation: string
+  payload: unknown
+  updatedAt: string
+}
+
+/** Keep a blocked queue item blocked while refreshing it with the latest local edit. */
+export function refreshConflictedQueueItem<T extends ConflictedQueueItem>(
+  prior: T,
+  change: { operation: string; payload: unknown },
+  updatedAt: string,
+): T {
+  const operation = prior.operation === 'create' && change.operation === 'update'
+    ? 'create'
+    : change.operation
+  return { ...prior, operation, payload: change.payload, updatedAt }
+}
