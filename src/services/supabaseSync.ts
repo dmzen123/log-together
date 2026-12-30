@@ -43,6 +43,15 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
 async function rows(path: string): Promise<JsonRow[]> {
   return await (await api(path)).json() as JsonRow[]
 }
+async function allRows(path: string): Promise<JsonRow[]> {
+  const output: JsonRow[] = []
+  for (let offset = 0; offset < 1000000; offset += 1000) {
+    const batch = await rows(path + (path.includes('?') ? '&' : '?') + 'limit=1000&offset=' + offset)
+    output.push(...batch)
+    if (batch.length < 1000) break
+  }
+  return output
+}
 async function upsert(table: string, value: JsonRow): Promise<void> {
   await api('/rest/v1/' + table + '?on_conflict=id', {
     method: 'POST',
@@ -321,13 +330,13 @@ async function downloadTrackPoints(trackId: string): Promise<number> {
 }
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, memberRows] = await Promise.all([
-    rows('/rest/v1/projects?select=*&order=created_at.asc'),
-    rows('/rest/v1/zones?select=*&order=sort_order.asc'),
-    rows('/rest/v1/observations?select=*&order=observed_at.asc'),
-    rows('/rest/v1/gps_tracks?select=*&order=started_at.asc'),
-    rows('/rest/v1/attendance_events?select=*&order=recorded_at.asc'),
-    rows('/rest/v1/observation_photos?select=*&order=created_at.asc'),
-    rows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)'),
+    allRows('/rest/v1/projects?select=*&order=created_at.asc'),
+    allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
+    allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc'),
+    allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc'),
+    allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
+    allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc'),
+    allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
   ])
   const projects: Project[] = projectRows.map(p => ({
     id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
@@ -348,7 +357,11 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   }))
   const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
   const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
-  const photos: ObservationPhoto[] = await Promise.all(photoRows.map(downloadPhoto))
-  const gpsPointCounts = await Promise.all(trackRows.map(t => downloadTrackPoints(String(t.id))))
-  return { projects, records, attendanceEvents, gpsTracks, photos, gpsPointCount: gpsPointCounts.reduce((sum, count) => sum + count, 0) }
+  const photos: ObservationPhoto[] = []
+  for (let index = 0; index < photoRows.length; index += 5) {
+    photos.push(...await Promise.all(photoRows.slice(index, index + 5).map(downloadPhoto)))
+  }
+  let gpsPointCount = 0
+  for (const track of trackRows) gpsPointCount += await downloadTrackPoints(String(track.id))
+  return { projects, records, attendanceEvents, gpsTracks, photos, gpsPointCount }
 }
