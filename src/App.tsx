@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, recoverInterruptedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
@@ -154,6 +154,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     let active = true
     ;(async () => {
       const loaded = await loadAppData({ includeGpsTrackPoints: false })
+      await recoverInterruptedSyncQueue()
       const pendingMergeIds = new Set(loaded.gpsTracks.filter(isGpsMergePending).map(track => track.id))
       const recoveredTracks = await recoverInterruptedGpsMerges(loaded.gpsTracks)
       const recoveredData = {
