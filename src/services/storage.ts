@@ -1291,6 +1291,21 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
       ['local-user', 'local-user', '目前使用者', now, now],
     )
 
+    const authenticatedUsers = new Map<string, string>()
+    for (const project of normalized.projects) {
+      if (project.creatorUserId && project.creatorUserId !== 'local-user') authenticatedUsers.set(project.creatorUserId, project.memberAccounts?.find(member => member.userId === project.creatorUserId)?.nickname ?? '使用者')
+      for (const member of project.memberAccounts ?? []) if (member.userId && member.userId !== 'local-user') authenticatedUsers.set(member.userId, member.nickname || '使用者')
+    }
+    for (const record of normalized.records) if (record.authorUserId && record.authorUserId !== 'local-user') authenticatedUsers.set(record.authorUserId, '使用者')
+    for (const [userId, nickname] of authenticatedUsers) {
+      await nativeRun(
+        `INSERT OR IGNORE INTO users
+         (id, account_name, nickname, role, approval_status, created_at, updated_at)
+         VALUES (?, ?, ?, 'member', 'approved', ?, ?)`,
+        [userId, `auth-${userId}`, nickname, now, now],
+      )
+    }
+
     for (const project of normalized.projects) {
       await nativeRun(
         `INSERT INTO projects
