@@ -73,6 +73,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612300003_sync_transport.sql
       - name: Test case membership and row-level permissions
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/202612300002_case_membership_rls.sql
+      - name: Test cloud sync and private photo permissions
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/202612300003_sync_transport.sql
 
   android:
     runs-on: ubuntu-latest
