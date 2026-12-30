@@ -155,6 +155,22 @@ export async function manageAccounts<T = unknown>(body: Record<string, unknown>)
   }, cached.session.access_token)
   return responseJson<T>(response)
 }
+export async function updateOwnNickname(nickname: string): Promise<AccountProfile> {
+  const value = nickname.trim()
+  if (!value || value.length > 40) throw new Error('暱稱不可空白，且最多 40 個字元')
+  const cached = await readCache()
+  if (!cached) throw new Error('登入狀態已失效')
+  const response = await request('/rest/v1/user_profiles?user_id=eq.' + encodeURIComponent(cached.profile.userId), {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ nickname: value }),
+  }, cached.session.access_token)
+  const rows = await responseJson<Array<{ nickname: string }>>(response)
+  if (!rows[0]) throw new Error('暱稱更新失敗，請重新登入後再試')
+  const profile = { ...cached.profile, nickname: rows[0].nickname }
+  await writeCache({ ...cached, profile, savedAt: new Date().toISOString() })
+  return profile
+}
 export async function changeOwnPassword(password: string): Promise<void> {
   const cached = await readCache()
   if (!cached) throw new Error('登入狀態已失效')
