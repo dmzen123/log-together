@@ -87,9 +87,9 @@ returns void
 language sql
 security definer
 set search_path = public
-as $
+as $$
   delete from public.user_mobile_sessions where user_id = auth.uid();
-$;
+$$;
 
 -- Server-only revocation of all refresh sessions for an account.
 -- The Edge Function verifies the calling system administrator before invoking it.
@@ -98,11 +98,11 @@ returns void
 language plpgsql
 security definer
 set search_path = public, auth
-as $
+as $$
 begin
   delete from auth.sessions where user_id = p_user_id;
 end;
-$;
+$$;
 
 alter table public.user_profiles enable row level security;
 alter table public.user_mobile_sessions enable row level security;
@@ -117,7 +117,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $$
 begin
   if auth.uid() is not null and not public.is_system_admin() then
     if new.user_id <> old.user_id
@@ -130,7 +130,7 @@ begin
   new.updated_at := now();
   return new;
 end;
-$;
+$$;
 
 drop trigger if exists guard_user_profile_privileges on public.user_profiles;
 create trigger guard_user_profile_privileges
