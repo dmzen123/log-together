@@ -6,7 +6,7 @@ import {
   markSyncQueueItemUploading,
   recordSyncConflict,
 } from './storage'
-import type { SyncQueueItem, SyncEntityType } from './storage'
+import type { SyncQueueItem } from './storage'
 
 export type SyncFieldConflict = {
   fieldName: string
