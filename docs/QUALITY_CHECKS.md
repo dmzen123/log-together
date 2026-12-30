@@ -6,7 +6,7 @@
 
 每次推送至 `phase-4/local-first-architecture` 時，GitHub Actions 會執行：
 
-- `npm run test:unit`：同步三方合併、手動同步佇列及本機資料庫 migration 測試。
+- `npm run test:unit`：同步三方合併、手動同步佇列、本機資料庫 migration 及安全識別碼測試。
 - `npm run lint:core`：本次新增／調整的核心合併與 migration 模組 ESLint 檢查。
 - `npm run build`：TypeScript 與 Vite 網頁建置。
 - PostgreSQL migration smoke tests：帳號、案件成員 RLS、同步資料表及私人照片權限。
@@ -24,7 +24,7 @@
 - 陣列順序仍視為有意義。
 - 巢狀資料同欄位衝突可正確回報。
 
-### 手動同步佇列\n\n- 案件、分區、紀錄等新增依父項目先上傳。\n- 刪除依相反關聯順序執行，避免先刪父項目。\n- 同一筆資料多欄位衝突會逐欄保存；尚有未解決欄位時，整筆同步工作維持阻擋。\n- 單筆上傳失敗不阻擋同批其他項目。\n- 單批筆數及批次上限受到限制。\n\n### 本機資料庫 migration
+### 手動同步佇列\n\n- 案件、分區、紀錄等新增依父項目先上傳。\n- 刪除依相反關聯順序執行，避免先刪父項目。\n- 同一筆資料多欄位衝突會逐欄保存；尚有未解決欄位時，整筆同步工作維持阻擋。\n- 單筆上傳失敗不阻擋同批其他項目。\n- 單批筆數及批次上限受到限制。\n\n### 安全識別碼\n\n- 優先使用平台 UUID 產生器。\n- 不支援 UUID API 時，改用密碼學安全亂數產生 UUID v4。\n- 安全亂數不可用時直接停止，不使用 `Math.random` 降級。\n\n### 本機資料庫 migration
 
 - Schema 與預設選項完成後才寫入版本並提交交易。
 - 中途發生 SQL 錯誤時執行 rollback，不提交版本。
