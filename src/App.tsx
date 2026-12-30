@@ -730,8 +730,8 @@ function App() {
       }))
       const compare = (a: GpsTrackPoint, b: GpsTrackPoint) =>
         a.recordedAt.localeCompare(b.recordedAt) ||
-        a.trackId < b.trackId ? -1 : a.trackId > b.trackId ? 1 :
-        a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        (a.trackId < b.trackId ? -1 : a.trackId > b.trackId ? 1 :
+          a.sequenceNo - b.sequenceNo || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       let written = 0
       let outputBatch: GpsTrackPoint[] = []
       while (true) {
