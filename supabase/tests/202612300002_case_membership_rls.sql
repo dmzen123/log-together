@@ -34,6 +34,23 @@ values ('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-0000000
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
 update public.zones set name = 'Renamed zone' where id = '30000000-0000-4000-8000-000000000001';
+do $ begin
+  begin
+    update public.project_members set membership_role = 'owner'
+      where project_id = '20000000-0000-4000-8000-000000000001' and user_id = '10000000-0000-4000-8000-000000000002';
+    raise exception 'A case admin promoted themselves to owner';
+  exception when raise_exception then
+    if sqlerrm = 'A case admin promoted themselves to owner' then raise; end if;
+  end;
+  begin
+    insert into public.project_members(project_id, user_id, membership_role)
+      values ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000004', 'owner');
+    raise exception 'A case admin created a second owner';
+  exception when raise_exception then
+    if sqlerrm = 'A case admin created a second owner' then raise; end if;
+  end;
+end $;
+
 do $$ declare affected integer; begin
   update public.observations set notes = 'unauthorized' where id = '40000000-0000-4000-8000-000000000001';
   get diagnostics affected = row_count;
