@@ -154,7 +154,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     let active = true
     ;(async () => {
       const loaded = await loadAppData({ includeGpsTrackPoints: false })
-      await recoverInterruptedSyncQueue()
+      const interruptedSyncItems = await recoverInterruptedSyncQueue()
+      if (interruptedSyncItems > 0) syncAutoResumeRef.current = true
       const pendingMergeIds = new Set(loaded.gpsTracks.filter(isGpsMergePending).map(track => track.id))
       const recoveredTracks = await recoverInterruptedGpsMerges(loaded.gpsTracks)
       const recoveredData = {
@@ -253,6 +254,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       }
     }
   }
+  useEffect(() => {
+    if (dataReady && syncAutoResumeRef.current && profile && !offline) void startManualSync()
+  }, [dataReady, profile?.userId, offline])
   const chooseSyncConflict = async (item: SyncConflictItem, resolution: 'local' | 'remote') => {
     try {
       await resolveSyncConflict(item.id, resolution)
