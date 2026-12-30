@@ -126,3 +126,24 @@ with check (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()
 create policy observation_photo_objects_update on storage.objects for update to authenticated
 using (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()::text)
 with check (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()::text);
+
+-- Sync a locally prepared member list without exposing account-name lookup.
+create or replace function public.add_project_member_by_user_id(p_project_id uuid, p_user_id uuid, p_membership_role text default 'member')
+returns uuid language plpgsql security definer set search_path = public
+as $$
+begin
+  if not public.is_project_admin(p_project_id) then raise exception 'Only case administrators can manage members'; end if;
+  if p_membership_role not in ('member', 'admin') then raise exception 'Invalid membership role'; end if;
+  if not exists (select 1 from public.user_profiles where user_id=p_user_id and approval_status='approved') then
+    raise exception 'Account not found or not active';
+  end if;
+  insert into public.project_members(project_id,user_id,membership_role,removed_at)
+  values (p_project_id,p_user_id,p_membership_role,null)
+  on conflict(project_id,user_id) do update
+    set membership_role=case when project_members.membership_role='owner' then 'owner' else excluded.membership_role end,
+        removed_at=null;
+  return p_user_id;
+end;
+$$;
+revoke all on function public.add_project_member_by_user_id(uuid,uuid,text) from public;
+grant execute on function public.add_project_member_by_user_id(uuid,uuid,text) to authenticated;
