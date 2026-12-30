@@ -108,6 +108,8 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
   const cached = await readCache()
   if (!cached) return null
   try {
+    const owner = await loadAuthDeviceOwner()
+    if (owner && owner.userId !== cached.profile.userId) throw new Error('本機資料帳號綁定不一致，為保護資料已停止登入')
     let session = cached.session
     if (session.expires_at && session.expires_at * 1000 < Date.now() + 60_000) {
       const refreshed = await request('/auth/v1/token?grant_type=refresh_token', {
@@ -121,6 +123,7 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
     const user = await responseJson<{ id: string }>(userResponse)
     const profile = await loadProfile(user.id, session.access_token)
     await claimPhone(session.access_token)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return { profile, offline: false }
   } catch (error) {
