@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addCaseMember, listCaseMembers, removeCaseMember } from '../services/auth'
-import type { CaseMemberAccount } from '../services/auth'
+import { addCaseMember, listAvailableCaseAccounts, listCaseMembers, removeCaseMember } from '../services/auth'
+import type { AvailableCaseAccount, CaseMemberAccount } from '../services/auth'
 
 type Props = { projectId: string; projectName: string; offline: boolean; onClose: () => void }
 
 export default function CaseMemberManagement({ projectId, projectName, offline, onClose }: Props) {
   const [members, setMembers] = useState<CaseMemberAccount[]>([])
+  const [availableAccounts, setAvailableAccounts] = useState<AvailableCaseAccount[]>([])
   const [accountName, setAccountName] = useState('')
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [busy, setBusy] = useState(false)
@@ -14,12 +15,15 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
   const [message, setMessage] = useState('')
 
   async function refresh() {
-    setMembers(await listCaseMembers(projectId))
+    const [nextMembers, nextAccounts] = await Promise.all([listCaseMembers(projectId), listAvailableCaseAccounts(projectId)])
+    setMembers(nextMembers)
+    setAvailableAccounts(nextAccounts)
   }
   useEffect(() => {
     let active = true
-    listCaseMembers(projectId).then(result => { if (active) setMembers(result) })
-      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '讀取案件成員失敗') })
+    Promise.all([listCaseMembers(projectId), listAvailableCaseAccounts(projectId)]).then(([nextMembers, nextAccounts]) => {
+      if (active) { setMembers(nextMembers); setAvailableAccounts(nextAccounts) }
+    }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : '讀取案件成員或可加入帳號失敗') })
     return () => { active = false }
   }, [projectId])
 
@@ -55,11 +59,11 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
       <form className="account-create" onSubmit={add}>
         <h3>新增成員</h3>
         <div className="account-fields">
-          <label>帳號<input value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={64} placeholder="輸入系統中已建立的帳號" disabled={offline || busy}/></label>
+          <label>選擇帳號<input list={`case-accounts-${projectId}`} value={accountName} onChange={event => setAccountName(event.target.value)} required maxLength={64} placeholder="輸入帳號或暱稱搜尋" disabled={offline || busy}/><datalist id={`case-accounts-${projectId}`}>{availableAccounts.map(account => <option key={account.user_id} value={account.account_name} label={account.nickname}/>)}</datalist></label>
           <label>案件角色<select value={role} onChange={event => setRole(event.target.value as 'member' | 'admin')} disabled={offline || busy}><option value="member">一般成員</option><option value="admin">案件管理員</option></select></label>
         </div>
         <button className="auth-submit" disabled={offline || busy || !accountName.trim()}>{busy ? '處理中…' : '新增成員'}</button>
-        <small>只能加入已建立且已啟用的系統帳號。案件建立者固定為擁有者，可設定多位案件管理員。</small>
+        <small>輸入帳號開頭即可從符合的已啟用帳號中選取；括號旁會顯示對應暱稱。已加入本案件的帳號不會列出。案件建立者固定為擁有者，可設定多位案件管理員。</small>
       </form>
       <div className="account-list-heading"><h3>目前成員</h3><button onClick={() => refresh().catch(reason => setError(String(reason)))} disabled={busy}>重新整理</button></div>
       <div className="account-list">{members.map(member => {
