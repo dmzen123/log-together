@@ -1675,6 +1675,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       memberAccounts: (project.memberAccounts ?? []).filter(member => member.userId !== userId || member.role === 'owner'),
       members: (project.memberAccounts ?? []).filter(member => member.userId !== userId || member.role === 'owner').map(member => member.nickname),
     }) }))}
+    onRoleChangeLocal={(userId, role) => setData(prev => ({ ...prev, projects: prev.projects.map(project => project.id !== memberProject.id ? project : {
+      ...project,
+      memberAccounts: (project.memberAccounts ?? []).map(member => member.userId === userId && member.role !== 'owner' ? { ...member, role } : member),
+    }) }))}
     onClose={() => setMemberProject(null)}
   />}</>
 }
