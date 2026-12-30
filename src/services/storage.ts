@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution } from './conflictResolution'
+import { createSecureId } from './secureId'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -2290,5 +2291,5 @@ export async function saveAuthSessionCache(payload: string | null): Promise<void
 }
 
 export function createId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return createSecureId()
 }
