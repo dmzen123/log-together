@@ -111,3 +111,25 @@ Local workspace saves now compare the last committed snapshot with the new snaps
 - Conflict rows preserve both local and remote field values and timestamps. Conflict queue entries are held aside from retryable failures; resolution status can be retained without discarding the original values.
 
 This phase does not enable cloud transport. The queue is durable local preparation, not proof that data has reached a server. A dedicated LOG TOGETHER Supabase project, authenticated upload/download adapter, field-level merge engine, photo upload flow, and paged GPS point transfer are still required before users can perform a real manual sync.
+
+
+## Manual cloud synchronization
+
+The local-first queue is connected to a dedicated Supabase transport in `src/services/supabaseSync.ts`.
+Cloud operations are explicit: users press **開始上傳同步** or **下載雲端資料**; no always-on background sync is enabled.
+
+- Upload queue batches drain sequentially with parent-before-child ordering (case → zone → observation). Deletions run child-first.
+- Case member assignments are synchronized through the protected `add_project_member_by_user_id` RPC after the case exists.
+- Observation records retain their original author and case identity. RLS continues to enforce the case membership and author-only edit rules.
+- GPS track metadata is uploaded first. GPS coordinates are read locally in keyset pages of 500 points and upserted by stable point ID. The server stores the last completed sequence number in `gps_track_sync_progress`; retries resume from that checkpoint.
+- Photos are compressed JPEG data URLs in the local workspace. Upload uses a stable private Storage object path and upsert semantics; photo metadata is stored in `observation_photos`. Download uses short-lived signed URLs and stores the downloaded image locally.
+- Every queue operation uses an idempotency key recorded only after the associated upload succeeds. A retry after a partial failure safely repeats the current entity operation.
+- Queue items keep the pre-edit base payload. On updates, the transport compares base/local/remote field values: independent field edits merge automatically; fields changed on both sides are recorded as conflicts. The user can retain the local value (which queues a retry against the remote baseline) or adopt the remote value.
+- A manual upload session drains multiple bounded batches. If connectivity is lost during an active session, failed items remain queued with backoff; when the browser reports the connection restored, the active session resumes. There is no automatic background sync when the user has not started a session.
+- Download writes GPS points in pages to the local GPS store and merges remote cases, zones, records, attendance and photos without re-queuing the downloaded rows.
+
+### Cloud setup and remaining verification
+
+Migration `202612300003_sync_transport.sql` must be applied after account and case authorization migrations 001 and 002. It creates photo storage, GPS track/point tables, attendance and history tables, sync progress and idempotency records, plus RLS policies.
+
+This code is not yet live against a real Supabase instance. The dedicated LOG TOGETHER Supabase project URL/key have not been provided, so live Auth, RLS, Storage upload/download, two-device conflict tests, and real interrupted-network resume tests remain blocked. Do not use the separate scheduling application's Supabase project. Android/browser CI validates compilation and the PostgreSQL migrations only; it does not replace those live acceptance tests.
