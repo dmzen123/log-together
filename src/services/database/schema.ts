@@ -1,5 +1,5 @@
 /**
- * LOG TOGETHER local relational schema, version 2.
+ * LOG TOGETHER local relational schema, version 3.
  *
  * This file intentionally contains SQL only. It is compiled and reviewed in the
  * web build, but is not executed by the browser adapter. The native SQLite
@@ -14,7 +14,7 @@
  */
 
 export const LOCAL_DATABASE_NAME = 'log_together'
-export const LOCAL_DATABASE_VERSION = 2
+export const LOCAL_DATABASE_VERSION = 3
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS app_state (
@@ -248,6 +248,8 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
       CHECK (status IN ('pending', 'uploading', 'synced', 'failed')),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
+    last_attempt_at TEXT,
+    next_attempt_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
