@@ -24,5 +24,5 @@ export function refreshConflictedQueueItem<T extends ConflictedQueueItem>(
   const operation = prior.operation === 'create' && change.operation === 'update'
     ? 'create'
     : change.operation
-  return { ...prior, operation, payload: change.payload, updatedAt }
+  return { ...prior, operation: operation as T['operation'], payload: change.payload, updatedAt }
 }
