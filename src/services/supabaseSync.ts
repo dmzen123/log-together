@@ -82,8 +82,8 @@ function observationRow(r: SurveyRecord, userId: string): JsonRow {
     created_at: r.createdAt, updated_at: r.updatedAt, deleted_at: r.deletedAt ?? null,
   }
 }
-function trackRow(t: GpsTrack, projectId: string): JsonRow {
-  return { id: t.id, project_id: projectId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
+function trackRow(t: GpsTrack, userId: string): JsonRow {
+  return { id: t.id, project_id: null, creator_user_id: userId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
 }
 async function pushGpsPoints(trackId: string): Promise<void> {
   const progress = await rows('/rest/v1/gps_track_sync_progress?track_id=eq.' + encodeURIComponent(trackId) + '&select=last_sequence_no&limit=1')
@@ -132,20 +132,20 @@ async function pushPhoto(payload: JsonRow): Promise<void> {
     body: JSON.stringify({ id: photoId, observation_id: observationId, object_key: objectKey, mime_type: String(payload.mimeType ?? 'image/jpeg'), file_size_bytes: Number(payload.fileSizeBytes ?? blob.size), created_at: String(payload.createdAt ?? new Date().toISOString()) }),
   })
 }
-async function markIdempotent(item: SyncQueueItem, userId: string): Promise<boolean> {
+async function wasAlreadyApplied(item: SyncQueueItem): Promise<boolean> {
   const existing = await rows('/rest/v1/sync_idempotency?idempotency_key=eq.' + encodeURIComponent(item.idempotencyKey) + '&select=idempotency_key&limit=1')
-  if (existing.length) return true
+  return existing.length > 0
+}
+async function rememberApplied(item: SyncQueueItem, userId: string): Promise<void> {
   await api('/rest/v1/sync_idempotency', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+    method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
     body: JSON.stringify({ idempotency_key: item.idempotencyKey, user_id: userId, entity_type: item.entityType, entity_id: item.entityId }),
   })
-  return false
 }
 export function createSupabaseSyncTransport(userId: string): SyncTransport {
   return {
     async push(item): Promise<SyncPushResult> {
-      if (await markIdempotent(item, userId)) return { status: 'accepted' }
+      if (await wasAlreadyApplied(item)) return { status: 'accepted' }
       const p = obj(item.payload)
       if (item.operation === 'delete') {
         if (item.entityType === 'observation') {
@@ -153,6 +153,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         } else if (item.entityType === 'gps_track') {
           await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
         } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'photo' ? 'observation_photos' : item.entityType === 'attendance_event' ? 'attendance_events' : 'observation_history', item.entityId)
+        await rememberApplied(item, userId)
         return { status: 'accepted' }
       }
       switch (item.entityType) {
@@ -164,7 +165,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
           await upsert('observations', observationRow(p as unknown as SurveyRecord, userId)); break
         case 'gps_track': {
           const projectId = String(p.projectId ?? '')
-          await upsert('gps_tracks', trackRow(p as unknown as GpsTrack, projectId))
+          await upsert('gps_tracks', trackRow(p as unknown as GpsTrack, userId))
           await pushGpsPoints(item.entityId)
           break
         }
@@ -175,6 +176,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         case 'observation_history':
           await upsert('observation_history', { id: item.entityId, observation_id: p.recordId, changed_at: p.changedAt, before_json: p.before, after_json: p.after, editor_user_id: userId }); break
       }
+      await rememberApplied(item, userId)
       return { status: 'accepted' }
     },
   }
