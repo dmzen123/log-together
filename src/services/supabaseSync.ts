@@ -11,6 +11,7 @@ import {
   type GpsTrack,
   type AttendanceEvent,
   type ObservationPhoto,
+  type RecordHistory,
 } from './storage'
 import { mergeThreeWay } from './sync'
 import type { SyncQueueItem } from './storage'
@@ -354,6 +355,7 @@ export type RemoteWorkspace = {
   attendanceEvents: AttendanceEvent[]
   gpsTracks: GpsTrack[]
   photos: ObservationPhoto[]
+  recordHistory: RecordHistory[]
   gpsPointCount: number
 }
 async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
@@ -400,13 +402,14 @@ async function downloadTrackPoints(trackId: string): Promise<number> {
   return pointCount
 }
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
-  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, memberRows] = await Promise.all([
+  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, historyRows, memberRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
     allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc'),
     allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc'),
     allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
     allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc'),
+    allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
   ])
   const projects: Project[] = projectRows.map(p => ({
@@ -439,11 +442,16 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
     }, { preserveGpsPoints: true, skipSyncQueue: true })
   }
   const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
+  const recordHistory: RecordHistory[] = historyRows.map(row => ({
+    id: String(row.id), recordId: String(row.observation_id), changedAt: String(row.changed_at),
+    before: obj(row.before_json) as unknown as RecordHistory['before'],
+    after: obj(row.after_json) as unknown as RecordHistory['after'],
+  }))
   const photos: ObservationPhoto[] = []
   for (let index = 0; index < photoRows.length; index += 5) {
     photos.push(...await Promise.all(photoRows.slice(index, index + 5).map(downloadPhoto)))
   }
   let gpsPointCount = 0
   for (const track of trackRows) gpsPointCount += await downloadTrackPoints(String(track.id))
-  return { projects, records, attendanceEvents, gpsTracks, photos, gpsPointCount }
+  return { projects, records, attendanceEvents, gpsTracks, photos, recordHistory, gpsPointCount }
 }
