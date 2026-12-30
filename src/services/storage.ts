@@ -631,7 +631,7 @@ export async function resetGpsPointAppendFailure(): Promise<void> {
   gpsPointAppendFailure = null
 }
 
-async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
+async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExisting = false): Promise<void> {
   if (!points.length) return
   const seen = new Set<string>()
   for (const point of points) {
@@ -656,7 +656,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     try {
       for (const point of points) {
         await nativeRun(
-          `INSERT INTO gps_track_points
+          `${allowExisting ? 'INSERT OR REPLACE' : 'INSERT'} INTO gps_track_points
            (id, track_id, sequence_no, recorded_at, latitude, longitude, altitude_m, accuracy_m, speed_mps, heading_degrees, raw_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}')`,
           [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude,
@@ -674,8 +674,12 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
   if (typeof indexedDB === 'undefined') {
     const saved = readLegacyLocalStorage() ?? createEmptyAppData()
     const existing = new Set(saved.gpsTrackPoints.map(point => `${point.trackId}:${point.sequenceNo}`))
-    if (points.some(point => existing.has(`${point.trackId}:${point.sequenceNo}`))) {
+    if (!allowExisting && points.some(point => existing.has(`${point.trackId}:${point.sequenceNo}`))) {
       throw new Error('GPS point sequence already exists in local storage')
+    }
+    if (allowExisting) {
+      const incoming = new Map(points.map(point => [point.trackId + ':' + point.sequenceNo, point]))
+      saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => !incoming.has(point.trackId + ':' + point.sequenceNo))
     }
     saved.gpsTrackPoints.push(...points)
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
@@ -709,7 +713,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
 
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
-export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueueSync?: boolean } = {}): Promise<void> {
+export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueueSync?: boolean; allowExisting?: boolean } = {}): Promise<void> {
   if (!points.length) return Promise.resolve()
   if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
   const write = appDataSaveQueue.then(async () => {
@@ -717,7 +721,7 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueue
     let lastError: unknown
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        await performAppendGpsTrackPoints(points)
+        await performAppendGpsTrackPoints(points, options.allowExisting === true)
         if (options.enqueueSync !== false && lastPersistedNativeSnapshot) {
           const changedTrackIds = new Set(points.map(point => point.trackId))
           for (const trackId of changedTrackIds) {
