@@ -1747,10 +1747,21 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
       ? { userId: row.user_id, accountName: row.account_name }
       : null
   }
-  if (typeof localStorage === 'undefined') return null
-  const raw = localStorage.getItem('log-together-device-owner-v1')
-  if (!raw) return null
-  try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
+  const db = await openBrowserDatabase()
+  try {
+    return await new Promise<{ userId: string; accountName: string } | null>((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readonly')
+      const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+      request.onsuccess = () => {
+        const value = request.result as { userId?: unknown; accountName?: unknown } | undefined
+        resolve(value && typeof value.userId === 'string' && typeof value.accountName === 'string'
+          ? { userId: value.userId, accountName: value.accountName }
+          : null)
+      }
+      request.onerror = () => reject(request.error ?? new Error('Unable to read local account binding'))
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to read local account binding'))
+    })
+  } finally { db.close() }
 }
 
 export async function bindAuthDeviceOwner(userId: string, accountName: string): Promise<void> {
@@ -1769,8 +1780,16 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
     if (!saved || saved.userId !== userId) throw new Error('無法確認此裝置的帳號綁定，登入已取消')
     return
   }
-  if (typeof localStorage === 'undefined') throw new Error('No supported device identity storage is available')
-  localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+  const db = await openBrowserDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readwrite')
+      transaction.objectStore(OBJECT_STORE).put({ userId, accountName }, 'auth-device-owner')
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local account binding'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Local account binding transaction aborted'))
+    })
+  } finally { db.close() }
 }
 
 /** Store auth tokens in SQLCipher on native devices; browser preview uses localStorage. */
