@@ -312,7 +312,7 @@ async function downloadTrackPoints(trackId: string): Promise<number> {
       altitudeM: p.altitude_m === null ? null : Number(p.altitude_m), accuracyM: p.accuracy_m === null ? null : Number(p.accuracy_m),
       speedMps: p.speed_mps === null ? null : Number(p.speed_mps), headingDegrees: p.heading_degrees === null ? null : Number(p.heading_degrees),
     }))
-    await appendGpsTrackPoints(mapped, { enqueueSync: false })
+    await appendGpsTrackPoints(mapped, { enqueueSync: false, allowExisting: true })
     pointCount += mapped.length
     if (batch.length < 1000) break
     after = Number(batch[batch.length - 1].sequence_no)
