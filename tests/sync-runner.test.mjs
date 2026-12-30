@@ -18,12 +18,12 @@ function fakeStore(items) {
     state, conflicts, transitions,
     async getDue(limit) {
       return [...state.values()]
-        .filter(value => value.status === 'pending' || value.status === 'failed')
+        .filter(value => (value.status === 'pending' || value.status === 'failed') && (!value.nextAttemptAt || value.nextAttemptAt <= new Date().toISOString()))
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         .slice(0, limit)
     },
     async markUploading(id) { state.get(id).status = 'uploading'; transitions.push([id, 'uploading']) },
-    async markFailed(id, message) { state.get(id).status = 'failed'; state.get(id).lastError = message; transitions.push([id, 'failed']) },
+    async markFailed(id, message) { state.get(id).status = 'failed'; state.get(id).lastError = message; state.get(id).nextAttemptAt = '2999-01-01T00:00:00.000Z'; transitions.push([id, 'failed']) },
     async markConflicted(id, message) { state.get(id).status = 'conflict'; state.get(id).lastError = message; transitions.push([id, 'conflict']) },
     async markSynced(id) { state.get(id).status = 'synced'; transitions.push([id, 'synced']) },
     async recordConflict(value) { conflicts.push(value) },
