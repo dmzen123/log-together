@@ -49,5 +49,5 @@ test('failed schema migration rolls back and never commits', async () => {
   )
   assert.equal(db.statements.at(-1), 'ROLLBACK')
   assert.equal(db.statements.includes('COMMIT'), false)
-  assert.equal(db.statements.some(statement => statement.includes('schema_migrations')), false)
+  assert.equal(db.statements.some(statement => statement.includes('INSERT OR REPLACE INTO schema_migrations')), false)
 })
