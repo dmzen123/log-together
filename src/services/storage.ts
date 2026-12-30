@@ -1663,7 +1663,7 @@ export async function loadAppData(options: { includeGpsTrackPoints?: boolean } =
 }
 
 
-export type SyncEntityType = 'project' | 'zone' | 'observation' | 'photo' | 'attendance_event' | 'gps_track'
+export type SyncEntityType = 'project' | 'zone' | 'observation' | 'observation_history' | 'photo' | 'attendance_event' | 'gps_track'
 export type SyncQueueItem = {
   id: string
   entityType: SyncEntityType
@@ -1701,6 +1701,7 @@ function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: s
     for (const zone of project.zones) put('zone', zone.id, { ...zone, projectId: project.id }, project.createdAt)
   }
   for (const record of data.records) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
+  for (const history of data.recordHistory) put('observation_history', history.id, history, history.changedAt)
   for (const photo of data.photos) put('photo', photo.id, photo, photo.createdAt)
   for (const event of data.attendanceEvents) put('attendance_event', event.id, event, event.recordedAt)
   for (const track of data.gpsTracks) put('gps_track', track.id, track, track.updatedAt, track.status === 'deleted' || !!track.deletedAt)
