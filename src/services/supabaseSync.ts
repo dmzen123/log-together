@@ -239,7 +239,7 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const projects: Project[] = projectRows.map(p => ({
     id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
     description: String(p.description ?? ''), status: p.status as Project['status'], zones: zoneRows.filter(z => z.project_id === p.id).map(z => ({ id: String(z.id), name: String(z.name), sortOrder: Number(z.sort_order ?? 0), remoteId: String(z.id), syncStatus: 'synced' as const })),
-    memberAccounts: memberRows.filter(member => member.project_id === p.id).map(member => ({ userId: String(member.user_id), nickname: String(obj(member.user_profiles).nickname ?? ''), role: member.membership_role as Project['memberAccounts'] extends Array<infer T> ? T extends { role: infer R } ? R : never : never })),
+    memberAccounts: memberRows.filter(member => member.project_id === p.id).map(member => ({ userId: String(member.user_id), nickname: String(obj(member.user_profiles).nickname ?? ''), role: String(member.membership_role) as 'owner' | 'admin' | 'member' })),
     members: memberRows.filter(member => member.project_id === p.id).map(member => String(obj(member.user_profiles).nickname ?? '')).filter(Boolean), creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
     createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
   }))
