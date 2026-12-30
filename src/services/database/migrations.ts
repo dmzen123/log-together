@@ -42,6 +42,40 @@ export async function applyLocalDatabaseSchema(
       if (!names.has('next_attempt_at')) await database.execute('ALTER TABLE sync_queue ADD COLUMN next_attempt_at TEXT')
     }
 
+    // Upgrade older sync_queue status constraints while preserving all queued work.
+    if (database.query) {
+      const queueSchema = await database.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue'")
+      const queueDefinition = String(queueSchema.values?.[0]?.sql ?? '')
+      if (queueDefinition && !queueDefinition.includes("'conflict'")) {
+        await database.execute('DROP INDEX IF EXISTS idx_sync_queue_status_date')
+        await database.execute('DROP INDEX IF EXISTS idx_sync_queue_retry')
+        await database.execute('ALTER TABLE sync_queue RENAME TO sync_queue_legacy')
+        await database.execute(`CREATE TABLE sync_queue (
+          id TEXT PRIMARY KEY NOT NULL,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete')),
+          payload_json TEXT NOT NULL,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
+          attempt_count INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          last_attempt_at TEXT,
+          next_attempt_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`)
+        await database.execute(`INSERT INTO sync_queue
+          (id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at)
+          SELECT id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, last_error, last_attempt_at, next_attempt_at, created_at, updated_at
+          FROM sync_queue_legacy`)
+        await database.execute('DROP TABLE sync_queue_legacy')
+        await database.execute('CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)')
+        await database.execute('CREATE INDEX IF NOT EXISTS idx_sync_queue_retry ON sync_queue(status, next_attempt_at)')
+      }
+    }
+
     // Upgrade the original membership role constraint without losing existing rows.
     // Older installations allowed only 'creator' and 'member'; the current
     // account model also needs multiple case administrators.
