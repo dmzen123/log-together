@@ -153,7 +153,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           members: !project.memberAccounts?.length || project.memberAccounts.every(member => member.userId === 'local-user' || member.userId.startsWith('local-member-')) ? [profile.nickname] : project.members,
           syncStatus: project.syncStatus ?? 'local' as const,
         })) : loaded.projects,
-        records: profile ? loaded.records.map(record => ({ ...record, authorUserId: !record.authorUserId || record.authorUserId === 'local-user' ? profile.userId : record.authorUserId })) : loaded.records,
+        records: profile ? loaded.records.map(record => ({ ...record, authorUserId: !record.authorUserId || record.authorUserId === 'local-user' ? profile.userId : record.authorUserId, authorNicknameSnapshot: record.authorNicknameSnapshot || profile.nickname })) : loaded.records,
         gpsTracks: recoveredTracks,
         gpsTrackPoints: loaded.gpsTrackPoints.filter(point => !pendingMergeIds.has(point.trackId)),
       }
@@ -1373,7 +1373,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setRecordForm(false)
       return true
     } else {
-      const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...(profile ? { authorUserId: profile.userId } : {}), ...recordDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
+      const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...(profile ? { authorUserId: profile.userId, authorNicknameSnapshot: profile.nickname } : {}), ...recordDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
       const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: record.id }))
       setData(prev => ({ ...prev, records: [record, ...prev.records], photos: [...prev.photos, ...savedPhotos] }))
       setNotice('調查紀錄已保存到此瀏覽器')
