@@ -709,7 +709,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
 
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
-export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
+export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueueSync?: boolean } = {}): Promise<void> {
   if (!points.length) return Promise.resolve()
   if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
   const write = appDataSaveQueue.then(async () => {
@@ -718,6 +718,21 @@ export function appendGpsTrackPoints(points: GpsTrackPoint[]): Promise<void> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await performAppendGpsTrackPoints(points)
+        if (options.enqueueSync !== false && lastPersistedNativeSnapshot) {
+          const changedTrackIds = new Set(points.map(point => point.trackId))
+          for (const trackId of changedTrackIds) {
+            const before = lastPersistedNativeSnapshot
+            const track = before.gpsTracks.find(item => item.id === trackId)
+            if (!track) continue
+            const after = {
+              ...before,
+              gpsTracks: before.gpsTracks.map(item => item.id === trackId
+                ? { ...item, updatedAt: new Date().toISOString() }
+                : item),
+            }
+            await persistSyncChanges(before, after)
+          }
+        }
         return
       } catch (error) {
         lastError = error
