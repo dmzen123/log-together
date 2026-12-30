@@ -958,7 +958,16 @@ function App() {
 
       if (!window.confirm('備份檔格式與資料關聯檢查通過。還原會取代這台裝置目前的所有本機資料，包含案件、紀錄、照片、打卡及 GPS 軌跡。建議先匯出目前資料備份。確定要繼續嗎？')) return
       setNotice('正在驗證並保存備份資料，請勿關閉程式。')
-      await saveAppData(candidate as AppData)
+      // Restoring a backup must never silently restart location tracking.
+      // Any track that was recording when the backup was made resumes paused
+      // and requires an explicit user action to collect new coordinates.
+      const restoreData: AppData = {
+        ...(candidate as AppData),
+        gpsTracks: (candidate.gpsTracks as GpsTrack[]).map(track => track.status === 'recording'
+          ? { ...track, status: 'paused' as const, updatedAt: new Date().toISOString() }
+          : track),
+      }
+      await saveAppData(restoreData)
       const loadedRestored = await loadAppData({ includeGpsTrackPoints: false })
       const pendingMergeIds = new Set(loadedRestored.gpsTracks.filter(isGpsMergePending).map(track => track.id))
       const restoredTracks = await recoverInterruptedGpsMerges(loadedRestored.gpsTracks)
