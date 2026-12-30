@@ -10,7 +10,8 @@ import {
   type AttendanceEvent,
   type ObservationPhoto,
 } from './storage'
-import type { SyncQueueItem, SyncTransport, SyncPushResult } from './sync'
+import { mergeThreeWay } from './sync'
+import type { SyncQueueItem, SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
 
 const BASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
@@ -85,6 +86,69 @@ function observationRow(r: SurveyRecord, userId: string): JsonRow {
 function trackRow(t: GpsTrack, userId: string): JsonRow {
   return { id: t.id, project_id: null, creator_user_id: userId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
 }
+
+function canonical(entityType: SyncQueueItem['entityType'], value: JsonRow, remote = false): JsonRow {
+  if (entityType === 'project') return remote ? {
+    id: value.id, name: value.name, startDate: value.start_date, endDate: value.end_date,
+    description: value.description ?? '', status: value.status, creatorUserId: value.creator_user_id,
+    archivedAt: value.archived_at ?? undefined,
+  } : {
+    id: value.id, name: value.name, startDate: value.startDate, endDate: value.endDate,
+    description: value.description ?? '', status: value.status, creatorUserId: value.creatorUserId,
+    archivedAt: value.archivedAt,
+  }
+  if (entityType === 'zone') return remote
+    ? { id: value.id, projectId: value.project_id, name: value.name, sortOrder: Number(value.sort_order ?? 0) }
+    : { id: value.id, projectId: value.projectId, name: value.name, sortOrder: Number(value.sortOrder ?? 0) }
+  if (entityType === 'observation') {
+    const dateTime = remote ? fromObservedAt(value.observed_at) : { surveyDate: value.surveyDate, surveyTime: value.surveyTime }
+    return remote ? {
+      id: value.id, projectId: value.project_id, zoneId: value.zone_id,
+      authorUserId: value.creator_user_id, authorNicknameSnapshot: value.creator_nickname_snapshot ?? '',
+      species: value.species_name_snapshot, count: Number(value.count_value ?? 1),
+      latitude: value.latitude ?? null, longitude: value.longitude ?? null,
+      gpsAccuracyM: value.gps_accuracy_m ?? null, altitudeM: value.altitude_m ?? null,
+      direction: value.direction ?? '', surveyDate: dateTime.surveyDate, surveyTime: dateTime.surveyTime,
+      habitat: value.habitat_value ?? '', behavior: value.behavior_value ?? '', notes: value.notes ?? '',
+      createdAt: value.created_at, deletedAt: value.deleted_at ?? undefined,
+    } : {
+      id: value.id, projectId: value.projectId, zoneId: value.zoneId,
+      authorUserId: value.authorUserId, authorNicknameSnapshot: value.authorNicknameSnapshot ?? '',
+      species: value.species, count: value.count, latitude: value.latitude ?? null, longitude: value.longitude ?? null,
+      gpsAccuracyM: value.gpsAccuracyM ?? null, altitudeM: value.altitudeM ?? null, direction: value.direction ?? '',
+      surveyDate: dateTime.surveyDate, surveyTime: dateTime.surveyTime, habitat: value.habitat ?? '',
+      behavior: value.behavior ?? '', notes: value.notes ?? '', createdAt: value.createdAt, deletedAt: value.deletedAt,
+    }
+  }
+  if (entityType === 'gps_track') return remote ? {
+    id: value.id, name: value.name, startedAt: value.started_at, endedAt: value.ended_at ?? null,
+    status: value.status, createdAt: value.created_at, deletedAt: value.deleted_at ?? undefined,
+  } : {
+    id: value.id, name: value.name, startedAt: value.startedAt, endedAt: value.endedAt ?? null,
+    status: value.status, createdAt: value.createdAt, deletedAt: value.deletedAt,
+  }
+  return value
+}
+function mergedPayload(entityType: SyncQueueItem['entityType'], original: JsonRow, canonicalValue: JsonRow): JsonRow {
+  return { ...original, ...canonicalValue }
+}
+async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): Promise<{ payload: JsonRow; conflicts: SyncFieldConflict[] }> {
+  if (item.operation !== 'update' || !item.basePayload || !['project', 'zone', 'observation', 'gps_track'].includes(item.entityType)) {
+    return { payload: localPayload, conflicts: [] }
+  }
+  const table = item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'observation' ? 'observations' : 'gps_tracks'
+  const remoteRows = await rows('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(item.entityId) + '&select=*&limit=1')
+  if (!remoteRows.length) return { payload: localPayload, conflicts: [] }
+  const base = canonical(item.entityType, obj(item.basePayload))
+  const local = canonical(item.entityType, localPayload)
+  const remote = canonical(item.entityType, remoteRows[0], true)
+  const result = mergeThreeWay(base, local, remote, {
+    localUpdatedAt: String(localPayload.updatedAt ?? ''),
+    remoteUpdatedAt: String(remoteRows[0].updated_at ?? ''),
+  })
+  return { payload: mergedPayload(item.entityType, localPayload, result.merged), conflicts: result.conflicts }
+}
+
 async function pushGpsPoints(trackId: string): Promise<void> {
   const progress = await rows('/rest/v1/gps_track_sync_progress?track_id=eq.' + encodeURIComponent(trackId) + '&select=last_sequence_no&limit=1')
   let after = Number(progress[0]?.last_sequence_no ?? -1)
@@ -146,7 +210,10 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
   return {
     async push(item): Promise<SyncPushResult> {
       if (await wasAlreadyApplied(item)) return { status: 'accepted' }
-      const p = obj(item.payload)
+      const originalPayload = obj(item.payload)
+      const merged = await mergeAgainstRemote(item, originalPayload)
+      if (merged.conflicts.length) return { status: 'conflict', conflicts: merged.conflicts }
+      const p = merged.payload
       if (item.operation === 'delete') {
         if (item.entityType === 'observation') {
           await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
