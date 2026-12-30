@@ -76,7 +76,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     membership_role TEXT NOT NULL DEFAULT 'member'
-      CHECK (membership_role IN ('creator', 'member')),
+      CHECK (membership_role IN ('creator', 'owner', 'admin', 'member')),
     joined_at TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     removed_at TEXT,
