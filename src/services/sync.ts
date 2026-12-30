@@ -29,7 +29,7 @@ export function mergeThreeWay<T extends Record<string, unknown>>(
   remote: T,
   timestamps: { localUpdatedAt?: string; remoteUpdatedAt?: string } = {},
 ): ThreeWayMergeResult<T> {
-  const merged = { ...remote } as T
+  const merged: Record<string, unknown> = { ...remote }
   const conflicts: SyncFieldConflict[] = []
   const fields = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)])
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -45,7 +45,7 @@ export function mergeThreeWay<T extends Record<string, unknown>>(
       merged[fieldName] = localValue
     }
   }
-  return { merged, conflicts }
+  return { merged: merged as T, conflicts }
 }
 
 export type SyncPushResult =
