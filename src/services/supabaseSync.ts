@@ -38,12 +38,47 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as JsonRow
-    throw new Error(String(body.message ?? body.details ?? body.error_description ?? body.error ?? '雲端同步失敗 (' + response.status + ')'))
+    const message = String(body.message ?? body.error_description ?? body.error ?? '雲端同步失敗 (' + response.status + ')')
+    const details = body.details ? '；細節：' + String(body.details) : ''
+    const hint = body.hint ? '；提示：' + String(body.hint) : ''
+    const code = body.code ? '；代碼：' + String(body.code) : ''
+    throw new Error(message + details + hint + code)
   }
   return response
 }
 async function rows(path: string): Promise<JsonRow[]> {
   return await (await api(path)).json() as JsonRow[]
+}
+async function currentAuthenticatedUserId(): Promise<string> {
+  const response = await api('/auth/v1/user')
+  const user = await response.json() as { id?: unknown }
+  if (typeof user.id !== 'string' || !user.id) throw new Error('無法從目前登入工作階段確認使用者身分，請重新登入後再同步')
+  return user.id
+}
+async function insertOrConfirm(
+  table: string,
+  id: string,
+  value: JsonRow,
+  ownerColumn: string,
+  ownerId: string,
+): Promise<void> {
+  try {
+    await api('/rest/v1/' + table, {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify(value),
+    })
+  } catch (error) {
+    // A retry may follow a successful insert whose response was lost.
+    // Confirm the existing row belongs to the same owner before treating it as accepted.
+    try {
+      const existing = await rows('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(id) + '&select=id,' + ownerColumn + '&limit=1')
+      if (existing[0] && String(existing[0][ownerColumn]) === ownerId) return
+    } catch {
+      // Preserve the original insert error; the confirmation read is best-effort.
+    }
+    throw error
+  }
 }
 async function allRows(path: string): Promise<JsonRow[]> {
   const output: JsonRow[] = []
@@ -239,6 +274,10 @@ async function rememberApplied(item: SyncQueueItem, userId: string): Promise<voi
 export function createSupabaseSyncTransport(userId: string): SyncTransport {
   return {
     async push(item): Promise<SyncPushResult> {
+      const authenticatedUserId = await currentAuthenticatedUserId()
+      if (authenticatedUserId !== userId) {
+        throw new Error('同步登入身分不一致：目前工作階段與工作區帳號不同。為保護案件資料，已停止同步；請登出後重新以原帳號登入。')
+      }
       if (await wasAlreadyApplied(item)) return { status: 'accepted' }
       const originalPayload = obj(item.payload)
       const merged = await mergeAgainstRemote(item, originalPayload)
@@ -266,13 +305,29 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
           // local-first records may still carry the prototype "local-user"
           // placeholder, which cannot satisfy the database creator RLS check.
           // Updates retain the original creator identity.
-          if (item.operation === 'create') row.creator_user_id = userId
-          await upsert('projects', row)
-          await syncProjectMembers(project, userId)
+          if (item.operation === 'create') {
+            // Confirm the authenticated identity and approval state using the same
+            // bearer token that will perform the insert. Never trust a stale local profile ID.
+            row.creator_user_id = authenticatedUserId
+            const profiles = await rows('/rest/v1/user_profiles?user_id=eq.' + encodeURIComponent(authenticatedUserId) + '&select=approval_status&limit=1')
+            if (String(profiles[0]?.approval_status ?? '') !== 'approved') {
+              throw new Error('目前登入帳號尚未核准，資料庫不允許建立案件；請確認帳號狀態。')
+            }
+            await insertOrConfirm('projects', item.entityId, row, 'creator_user_id', authenticatedUserId)
+          } else {
+            await upsert('projects', row)
+          }
+          await syncProjectMembers(project, authenticatedUserId)
           break
         }
-        case 'zone':
-          await upsert('zones', zoneRow(p as unknown as Zone, String(p.projectId ?? ''))); break
+        case 'zone': {
+          const zone = p as unknown as Zone
+          const projectId = String(p.projectId ?? '')
+          const row = zoneRow(zone, projectId)
+          if (item.operation === 'create') await insertOrConfirm('zones', item.entityId, row, 'project_id', projectId)
+          else await upsert('zones', row)
+          break
+        }
         case 'observation':
           await upsert('observations', observationRow(p as unknown as SurveyRecord, userId)); break
         case 'gps_track': {
