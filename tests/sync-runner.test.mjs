@@ -98,3 +98,41 @@ test('manual sync respects batch and batch-count limits', async () => {
   assert.equal(result.uploaded, 2)
   assert.equal(store.state.get('c').status, 'pending')
 })
+
+test('manual sync orders every supported entity and reverses dependency order for deletes', async () => {
+  const store = fakeStore([
+    item('gps-delete', 'gps_track', 'delete'),
+    item('photo-create', 'photo'),
+    item('attendance-create', 'attendance_event'),
+    item('history-create', 'observation_history'),
+    item('track-create', 'gps_track'),
+    item('observation-create', 'observation'),
+    item('project-create', 'project'),
+    item('zone-create', 'zone'),
+    item('photo-delete', 'photo', 'delete'),
+    item('history-delete', 'observation_history', 'delete'),
+    item('attendance-delete', 'attendance_event', 'delete'),
+  ])
+  const pushed = []
+  const result = await runManualSyncWithStore(store, {
+    async push(value) {
+      pushed.push(value.id)
+      return { status: 'accepted' }
+    },
+  })
+
+  assert.deepEqual(pushed, [
+    'project-create',
+    'zone-create',
+    'observation-create',
+    'history-create',
+    'photo-create',
+    'attendance-create',
+    'track-create',
+    'track-delete',
+    'attendance-delete',
+    'photo-delete',
+    'history-delete',
+  ])
+  assert.deepEqual(result, { attempted: 11, uploaded: 11, conflicted: 0, failed: 0 })
+})
