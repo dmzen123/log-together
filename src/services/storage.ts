@@ -1737,6 +1737,37 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   return write
 }
 
+/** Store auth tokens in SQLCipher on native devices; browser preview uses localStorage. */
+export async function loadAuthSessionCache(): Promise<string | null> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery("SELECT payload_json FROM auth_session WHERE id = 'current'")
+    return typeof rows[0]?.payload_json === 'string' ? rows[0].payload_json as string : null
+  }
+  if (typeof localStorage === 'undefined') return null
+  return localStorage.getItem('log-together-auth-v1')
+}
+
+export async function saveAuthSessionCache(payload: string | null): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    if (payload === null) {
+      await nativeRun("DELETE FROM auth_session WHERE id = 'current'", [])
+      return
+    }
+    await nativeRun(
+      `INSERT INTO auth_session (id, payload_json, updated_at)
+       VALUES ('current', ?, ?)
+       ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
+      [payload, new Date().toISOString()],
+    )
+    return
+  }
+  if (typeof localStorage === 'undefined') throw new Error('No supported session storage is available')
+  if (payload === null) localStorage.removeItem('log-together-auth-v1')
+  else localStorage.setItem('log-together-auth-v1', payload)
+}
+
 export function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
