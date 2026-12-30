@@ -167,7 +167,11 @@ async function syncProjectMembers(project: Project, userId: string): Promise<voi
   // Add missing members only. A local cache may not yet contain the full
   // cloud roster, so absence from the cache must never remove a remote member.
   for (const member of desired) {
-    if (member.userId === (project.creatorUserId ?? userId)) continue
+    // The database creates the original owner membership automatically
+    // when the project row is inserted. The RPC intentionally accepts only
+    // member/admin roles, and the current uploader is already represented by
+    // the authenticated session.
+    if (member.role === 'owner' || member.userId === userId) continue
     await api('/rest/v1/rpc/add_project_member_by_user_id', {
       method: 'POST',
       body: JSON.stringify({ p_project_id: project.id, p_user_id: member.userId, p_membership_role: member.role === 'admin' ? 'admin' : 'member' }),
