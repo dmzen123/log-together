@@ -125,6 +125,14 @@ Deno.serve(async (request) => {
     return json({ success: true });
   }
 
+  if (action === "reset-mobile-session") {
+    const userId = typeof input.userId === "string" ? input.userId : "";
+    if (!userId) return json({ error: "Account ID is required" }, 400);
+    const { error } = await admin.from("user_mobile_sessions").delete().eq("user_id", userId);
+    if (error) return json({ error: error.message }, 400);
+    return json({ success: true });
+  }
+
   if (action === "reset-password") {
     const userId = typeof input.userId === "string" ? input.userId : "";
     const password = typeof input.password === "string" ? input.password : "";
