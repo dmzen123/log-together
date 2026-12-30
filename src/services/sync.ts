@@ -1,0 +1,74 @@
+import {
+  getDueSyncQueueItems,
+  markSyncQueueItemFailed,
+  markSyncQueueItemSynced,
+  markSyncQueueItemUploading,
+  recordSyncConflict,
+} from './storage'
+import type { SyncQueueItem, SyncEntityType } from './storage'
+
+export type SyncFieldConflict = {
+  fieldName: string
+  localValue: unknown
+  remoteValue: unknown
+  localUpdatedAt?: string
+  remoteUpdatedAt?: string
+}
+
+export type SyncPushResult =
+  | { status: 'accepted'; remoteId?: string; serverUpdatedAt?: string }
+  | { status: 'conflict'; conflicts: SyncFieldConflict[] }
+
+export type SyncTransport = {
+  push(item: SyncQueueItem): Promise<SyncPushResult>
+}
+
+export type ManualSyncResult = {
+  attempted: number
+  uploaded: number
+  conflicted: number
+  failed: number
+}
+
+/**
+ * Executes a bounded, sequential upload batch against an injected transport.
+ * The app deliberately supplies no transport until its dedicated cloud project
+ * is configured. Sequential processing plus idempotency keys makes retries safe.
+ */
+export async function runManualSync(
+  transport: SyncTransport,
+  options: { batchSize?: number } = {},
+): Promise<ManualSyncResult> {
+  const batch = await getDueSyncQueueItems(options.batchSize ?? 25)
+  const result: ManualSyncResult = { attempted: 0, uploaded: 0, conflicted: 0, failed: 0 }
+  for (const item of batch) {
+    result.attempted += 1
+    try {
+      await markSyncQueueItemUploading(item.id)
+      const response = await transport.push(item)
+      if (response.status === 'accepted') {
+        await markSyncQueueItemSynced(item.id)
+        result.uploaded += 1
+        continue
+      }
+      for (const conflict of response.conflicts) {
+        await recordSyncConflict({
+          entityType: item.entityType as SyncEntityType,
+          entityId: item.entityId,
+          fieldName: conflict.fieldName,
+          localValue: conflict.localValue,
+          remoteValue: conflict.remoteValue,
+          localUpdatedAt: conflict.localUpdatedAt,
+          remoteUpdatedAt: conflict.remoteUpdatedAt,
+        })
+      }
+      await markSyncQueueItemFailed(item.id, '同一欄位在本機與雲端都有修改，已保存衝突內容')
+      result.conflicted += 1
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '未知同步錯誤'
+      try { await markSyncQueueItemFailed(item.id, message) } catch { /* Keep processing the remaining batch. */ }
+      result.failed += 1
+    }
+  }
+  return result
+}
