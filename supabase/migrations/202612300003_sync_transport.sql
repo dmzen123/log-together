@@ -116,7 +116,7 @@ insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values ('observation-photos','observation-photos',false,10485760,array['image/jpeg','image/png','image/webp'])
 on conflict(id) do update set public=false, file_size_limit=10485760, allowed_mime_types=array['image/jpeg','image/png','image/webp'];
 create policy observation_photo_objects_read on storage.objects for select to authenticated
-using (bucket_id='observation-photos' and split_part(name,'/',1)=auth.uid()::text and exists(
+using (bucket_id='observation-photos' and exists(
   select 1 from public.observations o where o.id::text=split_part(name,'/',2) and public.is_project_member(o.project_id)
 ));
 create policy observation_photo_objects_insert on storage.objects for insert to authenticated
