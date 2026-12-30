@@ -6,6 +6,8 @@ import './App.css'
 import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import type { AccountProfile } from './services/auth'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
+import { runManualSync } from './services/sync'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -103,6 +105,11 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>([])
   const [syncConflicts, setSyncConflicts] = useState<SyncConflictItem[]>([])
   const [syncQueueLoading, setSyncQueueLoading] = useState(false)
+  const [syncRunning, setSyncRunning] = useState(false)
+  const [syncDownloadRunning, setSyncDownloadRunning] = useState(false)
+  const skipNextSyncQueueSaveRef = useRef(false)
+  const syncAutoResumeRef = useRef(false)
+  const syncRunningRef = useRef(false)
   const [dataLoadFailed, setDataLoadFailed] = useState(false)
   const [checkinSubmitting, setCheckinSubmitting] = useState(false)
   const [attendanceStartDate, setAttendanceStartDate] = useState('')
@@ -182,7 +189,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
 
   useEffect(() => {
     if (!dataReady || dataLoadFailed) return
-    saveAppData(data, { preserveGpsPoints: true }).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
+    const skipSyncQueue = skipNextSyncQueueSaveRef.current
+    skipNextSyncQueueSaveRef.current = false
+    saveAppData(data, { preserveGpsPoints: true, skipSyncQueue }).catch(() => setNotice('資料保存失敗，請先停止操作並保留目前瀏覽器資料'))
   }, [data, dataReady, dataLoadFailed])
 
   useEffect(() => {
@@ -216,6 +225,82 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     } catch (error) { setNotice(error instanceof Error ? error.message : '重試同步項目失敗') }
   }
 
+  const startManualSync = async () => {
+    if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法執行同步'); return }
+    if (syncRunningRef.current) return
+    syncAutoResumeRef.current = true
+    syncRunningRef.current = true
+    setSyncRunning(true)
+    try {
+      const result = await runManualSync(createSupabaseSyncTransport(profile.userId), { batchSize: 25 })
+      await refreshSyncStatus()
+      setNotice(`同步批次完成：上傳 ${result.uploaded} 筆、衝突 ${result.conflicted} 筆、失敗 ${result.failed} 筆。${result.attempted === 0 ? '目前沒有到期的待同步項目。' : ''}`)
+      if (result.failed === 0) syncAutoResumeRef.current = false
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '雲端同步失敗')
+      syncAutoResumeRef.current = false
+    } finally {
+      syncRunningRef.current = false
+      setSyncRunning(false)
+    }
+  }
+  const downloadCloudData = async () => {
+    if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法下載資料'); return }
+    setSyncDownloadRunning(true)
+    try {
+      const remote = await downloadSupabaseWorkspace()
+      await appendGpsTrackPoints(remote.gpsTrackPoints)
+      const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
+      skipNextSyncQueueSaveRef.current = true
+      setData(current => {
+        const remoteProjects = new Map(remote.projects.map(item => [item.id, item]))
+        const projects = current.projects.map(local => {
+          const cloud = remoteProjects.get(local.id)
+          if (!cloud) return local
+          const keepLocal = pendingKeys.has('project:' + local.id)
+          return {
+            ...(keepLocal ? local : { ...local, ...cloud }),
+            zones: [...local.zones, ...cloud.zones.filter(zone => !local.zones.some(existing => existing.id === zone.id))],
+            memberAccounts: cloud.memberAccounts?.length ? cloud.memberAccounts : local.memberAccounts,
+            members: cloud.members?.length ? cloud.members : local.members,
+          }
+        })
+        for (const cloud of remote.projects) if (!projects.some(local => local.id === cloud.id)) projects.push(cloud)
+        const records = [...current.records]
+        for (const cloud of remote.records) {
+          const index = records.findIndex(local => local.id === cloud.id)
+          if (index < 0) records.push(cloud)
+          else if (!pendingKeys.has('observation:' + cloud.id)) records[index] = cloud
+        }
+        const gpsTracks = [...current.gpsTracks]
+        for (const cloud of remote.gpsTracks) if (!gpsTracks.some(local => local.id === cloud.id)) gpsTracks.push(cloud)
+        const attendanceEvents = [...current.attendanceEvents]
+        for (const cloud of remote.attendanceEvents) if (!attendanceEvents.some(local => local.id === cloud.id)) attendanceEvents.push(cloud)
+        const photos = [...current.photos]
+        for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
+        return { ...current, projects, records, gpsTracks, attendanceEvents, photos }
+      })
+      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsTrackPoints.length} 個 GPS 座標、${remote.photos.length} 張照片。`)
+      await refreshSyncStatus()
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '下載雲端資料失敗')
+    } finally { setSyncDownloadRunning(false) }
+  }
+  useEffect(() => {
+    const resume = () => {
+      if (!syncAutoResumeRef.current || syncRunningRef.current || !profile || offline) return
+      void (async () => {
+        try {
+          await retryFailedSyncQueue()
+          await startManualSync()
+        } catch (error) {
+          setNotice(error instanceof Error ? error.message : '網路恢復後續傳失敗')
+        }
+      })()
+    }
+    window.addEventListener('online', resume)
+    return () => window.removeEventListener('online', resume)
+  }, [profile?.userId, offline])
   const hasProjectAccess = (project: Project) => !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true
   const projects = data.projects.filter(hasProjectAccess)
   const activeProjects = projects.filter(project => !project.archivedAt)
@@ -1506,7 +1591,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           {selectedTrack && <section className="track-detail-panel"><div className="section-heading"><div><h2>{selectedTrack.name}</h2><p>{new Date(selectedTrack.startedAt).toLocaleString('zh-TW', { hour12: false })}{selectedTrack.endedAt ? ' ～ ' + new Date(selectedTrack.endedAt).toLocaleString('zh-TW', { hour12: false }) : ' ～ 尚未結束'}</p></div><button className="text-button" onClick={() => setSelectedTrackId('')}>收合</button></div><div className="track-route-preview"><div className="track-route-caption">地圖路線（需要網路載入 OpenStreetMap 底圖）</div>{trackMap ? <div className="track-map"><div className="track-map-tiles">{trackMap.tiles.map(tile => tile.url ? <img key={tile.key} src={tile.url} alt="" draggable={false} style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/> : <div key={tile.key} className="track-map-empty-tile" style={{ left: `${tile.left / 768 * 100}%`, top: `${tile.top / 768 * 100}%` }}/>)}</div><svg viewBox="0 0 768 768" role="img" aria-label="GPS 軌跡地圖路線"><path d={trackMap.path} fill="none" stroke="#176b36" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/><circle cx={trackMap.start.x} cy={trackMap.start.y} r="7" fill="#187a3c" stroke="white" strokeWidth="3"/><circle cx={trackMap.end.x} cy={trackMap.end.y} r="7" fill="#c34a35" stroke="white" strokeWidth="3"/></svg></div> : <p>這條軌跡尚未取得 GPS 座標。</p>}<small className="track-map-attribution">地圖資料 © OpenStreetMap contributors</small></div><div className="track-point-list">{(gpsRecentPointsByTrack.current.get(selectedTrack.id) ?? []).slice().reverse().map(point => <div key={point.id}><span>{new Date(point.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}</span><span>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</span><small>{point.accuracyM === null ? '精度未知' : '±' + Math.round(point.accuracyM) + ' m'}</small></div>)}</div>{selectedTrack.status === 'completed' && <div className="form-actions"><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'gpx')}>匯出 GPX</button><button className="secondary-button" onClick={() => exportGpsTrack(selectedTrack, 'kml')}>匯出 KML</button></div>}</section>}
           <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前為前景 GPS 軌跡測試</strong><br/>離開頁面、鎖定螢幕或系統回收應用程式時，定位可能中斷；Android 原生背景服務仍待後續開發及實機驗證；地圖底圖與軌跡合併已加入，仍需實際測試。</span></div>
         </>}
-        {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步與備份</h1><p>本機異動會先進入加密／本機待同步佇列；目前尚未連接 LOG TOGETHER 專用雲端，因此不會自動上傳。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>本機同步佇列</h2><div className="backup-summary"><span>待同步 <strong>{syncQueue.filter(item => item.status === 'pending').length}</strong></span><span>同步中 <strong>{syncQueue.filter(item => item.status === 'uploading').length}</strong></span><span>失敗 <strong>{failedSyncCount}</strong></span><span>衝突佇列 <strong>{conflictedQueueCount}</strong></span><span>未解決衝突 <strong>{unresolvedConflictCount}</strong></span></div><div className="backup-actions"><button className="secondary-button" onClick={() => void refreshSyncStatus()} disabled={syncQueueLoading}>{syncQueueLoading ? '讀取中…' : '重新整理狀態'}</button><button className="secondary-button" onClick={() => void retryFailedSync()} disabled={!failedSyncCount || syncQueueLoading}>重試失敗項目</button></div><p className="backup-warning">新增、修改及刪除會記錄在本機佇列；同一筆資料尚未同步時再次修改，會合併為最新待同步內容。雲端傳輸尚未啟用，請勿將「待同步」誤認為已備份至雲端。</p></div><section className="admin-stats-panel"><div className="section-heading"><div><h2>待同步資料</h2><p>依資料類型與操作顯示目前裝置保留的同步工作。</p></div></div>{syncQueue.length ? <div className="admin-project-stat-list">{syncQueue.map(item => <div key={item.id}><span><strong>{({project:'案件',zone:'分區',observation:'調查紀錄',observation_history:'紀錄修改歷史',photo:'照片',attendance_event:'打卡紀錄',gps_track:'GPS 軌跡'} as Record<string,string>)[item.entityType] ?? item.entityType} · {({create:'新增',update:'修改',delete:'刪除'} as Record<string,string>)[item.operation]}</strong><small>{item.entityId} · {item.createdAt.replace('T',' ').slice(0,19)}{item.lastError ? ' · ' + item.lastError : ''}</small></span><b>{({pending:'待同步',uploading:'同步中',synced:'已同步',failed:'失敗',conflict:'衝突待處理'} as Record<string,string>)[item.status]}</b></div>)}</div> : <p className="helper-text">目前沒有待同步項目。新的案件、分區及紀錄異動會自動加入佇列。</p>}</section><section className="admin-stats-panel"><div className="section-heading"><div><h2>同步衝突</h2><p>同一欄位若本機與雲端同時修改，會保留雙方內容供後續判斷。</p></div></div>{syncConflicts.filter(item => item.status === 'unresolved').length ? <div className="admin-project-stat-list">{syncConflicts.filter(item => item.status === 'unresolved').map(item => <div key={item.id}><span><strong>{item.entityType} · {item.fieldName}</strong><small>本機：{JSON.stringify(item.localValue)} ／ 雲端：{JSON.stringify(item.remoteValue)}</small></span><b>待處理</b></div>)}</div> : <p className="helper-text">目前沒有未解決的同步衝突。衝突資料的保存機制已備妥，待雲端傳輸啟用後才會產生實際比對結果。</p>}</section><div className="sync-panel"><h2>完整備份與還原</h2><p>備份包含案件、分區、調查紀錄、照片、打卡紀錄、GPS 軌跡、物種名錄及修改歷史。</p><div className="backup-actions"><button className="primary-button" onClick={exportLocalBackup}>匯出完整備份</button><label className="secondary-button backup-import-label">選擇備份檔還原<input type="file" accept=".json,application/json" onChange={event => { void importLocalBackup(event.target.files?.[0]); event.target.value = '' }}/></label></div><p className="backup-warning">還原會完整取代本機目前資料，操作前請先匯出一份備份。備份檔可能包含照片，請妥善保管。</p></div></>}
+        {page === 'sync' && <><div className="page-heading"><div><div className="eyebrow">DATA SYNCHRONIZATION</div><h1>資料同步與備份</h1><p>本機異動會先進入加密／本機待同步佇列；目前尚未連接 LOG TOGETHER 專用雲端，因此不會自動上傳。</p></div></div><div className="sync-panel"><div className="sync-symbol">⇄</div><h2>本機同步佇列</h2><div className="backup-summary"><span>待同步 <strong>{syncQueue.filter(item => item.status === 'pending').length}</strong></span><span>同步中 <strong>{syncQueue.filter(item => item.status === 'uploading').length}</strong></span><span>失敗 <strong>{failedSyncCount}</strong></span><span>衝突佇列 <strong>{conflictedQueueCount}</strong></span><span>未解決衝突 <strong>{unresolvedConflictCount}</strong></span></div><div className="backup-actions"><button className="primary-button" onClick={() => void startManualSync()} disabled={syncRunning || syncQueueLoading || offline || !profile}>{syncRunning ? '同步處理中…' : '開始上傳同步'}</button><button className="secondary-button" onClick={() => void downloadCloudData()} disabled={syncDownloadRunning || syncRunning || offline || !profile}>{syncDownloadRunning ? '下載中…' : '下載雲端資料'}</button><button className="secondary-button" onClick={() => void refreshSyncStatus()} disabled={syncQueueLoading}>{syncQueueLoading ? '讀取中…' : '重新整理狀態'}</button><button className="secondary-button" onClick={() => void retryFailedSync()} disabled={!failedSyncCount || syncQueueLoading}>重試失敗項目</button></div><p className="backup-warning">上傳與下載只會在按下按鈕後執行；離線紀錄仍先保存在本機。同步中斷後，網路恢復時會接續重試失敗項目。首次使用前，必須先完成專用 Supabase 專案設定及資料庫 Migration。</p></div><section className="admin-stats-panel"><div className="section-heading"><div><h2>待同步資料</h2><p>依資料類型與操作顯示目前裝置保留的同步工作。</p></div></div>{syncQueue.length ? <div className="admin-project-stat-list">{syncQueue.map(item => <div key={item.id}><span><strong>{({project:'案件',zone:'分區',observation:'調查紀錄',observation_history:'紀錄修改歷史',photo:'照片',attendance_event:'打卡紀錄',gps_track:'GPS 軌跡'} as Record<string,string>)[item.entityType] ?? item.entityType} · {({create:'新增',update:'修改',delete:'刪除'} as Record<string,string>)[item.operation]}</strong><small>{item.entityId} · {item.createdAt.replace('T',' ').slice(0,19)}{item.lastError ? ' · ' + item.lastError : ''}</small></span><b>{({pending:'待同步',uploading:'同步中',synced:'已同步',failed:'失敗',conflict:'衝突待處理'} as Record<string,string>)[item.status]}</b></div>)}</div> : <p className="helper-text">目前沒有待同步項目。新的案件、分區及紀錄異動會自動加入佇列。</p>}</section><section className="admin-stats-panel"><div className="section-heading"><div><h2>同步衝突</h2><p>同一欄位若本機與雲端同時修改，會保留雙方內容供後續判斷。</p></div></div>{syncConflicts.filter(item => item.status === 'unresolved').length ? <div className="admin-project-stat-list">{syncConflicts.filter(item => item.status === 'unresolved').map(item => <div key={item.id}><span><strong>{item.entityType} · {item.fieldName}</strong><small>本機：{JSON.stringify(item.localValue)} ／ 雲端：{JSON.stringify(item.remoteValue)}</small></span><b>待處理</b></div>)}</div> : <p className="helper-text">目前沒有未解決的同步衝突。衝突資料的保存機制已備妥，待雲端傳輸啟用後才會產生實際比對結果。</p>}</section><div className="sync-panel"><h2>完整備份與還原</h2><p>備份包含案件、分區、調查紀錄、照片、打卡紀錄、GPS 軌跡、物種名錄及修改歷史。</p><div className="backup-actions"><button className="primary-button" onClick={exportLocalBackup}>匯出完整備份</button><label className="secondary-button backup-import-label">選擇備份檔還原<input type="file" accept=".json,application/json" onChange={event => { void importLocalBackup(event.target.files?.[0]); event.target.value = '' }}/></label></div><p className="backup-warning">還原會完整取代本機目前資料，操作前請先匯出一份備份。備份檔可能包含照片，請妥善保管。</p></div></>}
         {page === 'admin' && <><div className="page-heading"><div><div className="eyebrow">ADMINISTRATION</div><h1>管理功能</h1><p>系統管理員可管理帳號及本機名錄；區域管理員與案件權限依指派範圍管理。</p></div></div><div className="admin-grid">{[['帳號管理','建立帳號、審核註冊及管理權限','♙'],['物種名錄管理','新增物種與分類資料、停用舊名錄','▦'],['棲地與行為選項','管理調查紀錄使用的選項','☷'],['跨案件統計','查看整體調查成果','▥'],['打卡異常查詢','檢查本機打卡是否有缺少進出紀錄','◷'],['儲存空間管理','查看本機照片與調查資料使用情形','▣']].map(([title,desc,icon]) => <button className="admin-card" key={title} onClick={() => title === '帳號管理' ? (offline ? setNotice('目前離線，請連線後再管理雲端帳號') : onOpenAccounts?.()) : title === '棲地與行為選項' ? manageOptionMenu() : title === '物種名錄管理' ? setSpeciesManagerOpen(!speciesManagerOpen) : title === '跨案件統計' ? setAdminStatsOpen(!adminStatsOpen) : title === '打卡異常查詢' ? setAttendanceAuditOpen(!attendanceAuditOpen) : title === '儲存空間管理' ? setStoragePanelOpen(!storagePanelOpen) : setNotice(title + '功能尚在開發中')}><span>{icon}</span><strong>{title}</strong><small>{desc}</small></button>)}</div>{storagePanelOpen && <section className="admin-stats-panel"><div className="section-heading"><div><h2>本機資料使用情形</h2><p>統計目前裝置已保存的資料筆數與照片檔案大小。</p></div><button className="text-button" onClick={() => setStoragePanelOpen(false)}>收合</button></div><div className="admin-stat-cards"><div><strong>{data.projects.length}</strong><span>案件</span></div><div><strong>{data.records.length}</strong><span>調查紀錄（含已刪除）</span></div><div><strong>{data.photos.length}</strong><span>照片</span></div><div><strong>{formatStorageSize(photoStorageBytes)}</strong><span>照片檔案大小合計</span></div><div><strong>{data.gpsTracks.filter(track => track.status !== 'deleted' && !track.deletedAt).length}</strong><span>有效 GPS 軌跡</span></div><div><strong>{Array.from(gpsPointCounts.values()).reduce((sum, count) => sum + count, 0).toLocaleString('zh-TW')}</strong><span>GPS 座標點</span></div><div><strong>{data.attendanceEvents.length}</strong><span>打卡紀錄</span></div></div><p className="helper-text">照片大小依照片檔案記錄值加總；資料庫索引、文字欄位及 SQLite／瀏覽器儲存引擎額外占用量，無法在目前跨平台版本準確讀取，因此這裡不是裝置總容量或剩餘空間。</p><div className="form-actions"><button className="primary-button" onClick={() => setPage('sync')}>前往完整備份與還原</button></div></section>}{attendanceAuditOpen && <section className="admin-stats-panel"><div className="section-heading"><div><h2>本機打卡完整性檢查</h2><p>依實際時間順序配對上班／下班，支援同一天多次進出及跨午夜出勤；只分析這台裝置已保存的打卡資料。</p></div><button className="text-button" onClick={() => setAttendanceAuditOpen(false)}>收合</button></div><div className="admin-stat-cards"><div><strong>{data.attendanceEvents.length}</strong><span>本機打卡筆數</span></div><div><strong>{attendanceAudit.length}</strong><span>待確認異常</span></div><div><strong>{new Set(attendanceAudit.map(issue => issue.date)).size}</strong><span>異常日期</span></div></div>{attendanceAudit.length ? <div className="admin-project-stat-list">{attendanceAudit.map((issue, index) => <div key={issue.date + issue.recordedAt + index}><span><strong>{issue.date} · {issue.type}</strong><small>{issue.detail}（{new Date(issue.recordedAt).toLocaleTimeString('zh-TW', { hour12: false })}）</small></span><b>待確認</b></div>)}</div> : <p className="helper-text">目前沒有發現明顯的上下班配對異常。</p>}<p className="helper-text">注意：這是本機資料檢查，不代表已比對案件成員名單；正式多人出勤通知需待帳號與雲端同步功能完成。</p></section>}{adminStatsOpen && <section className="admin-stats-panel"><div className="section-heading"><div><h2>跨案件調查統計</h2><p>統計目前儲存在這台裝置的有效調查紀錄，不含已刪除資料。</p></div><button className="text-button" onClick={() => setAdminStatsOpen(false)}>收合</button></div><div className="admin-stat-cards"><div><strong>{projects.length}</strong><span>案件總數</span></div><div><strong>{projectsWithRecords}</strong><span>有調查紀錄的案件</span></div><div><strong>{recordCount}</strong><span>有效紀錄筆數</span></div><div><strong>{uniqueSpeciesCount}</strong><span>物種種類</span></div></div><div className="admin-stats-columns"><section><h3>物種紀錄數量排行</h3>{speciesTotals.length ? <div className="admin-stat-bars">{speciesTotals.map(([species, total]) => <div className="admin-stat-bar-row" key={species}><span>{species}</span><div><i style={{ width: `${Math.max(3, total / speciesTotals[0][1] * 100)}%` }} /></div><b>{total}</b></div>)}</div> : <p className="helper-text">目前沒有有效調查紀錄。</p>}</section><section><h3>案件紀錄筆數</h3>{projectRecordTotals.length ? <div className="admin-project-stat-list">{projectRecordTotals.map(project => <div key={project.id}><span>{project.name}</span><b>{project.count} 筆</b></div>)}</div> : <p className="helper-text">目前尚未建立案件。</p>}</section></div></section>}{speciesManagerOpen && <div className="form-panel species-manager"><h3>物種名錄管理（本機）</h3><div className="species-admin-grid"><label>中文名<input value={speciesDraft.commonName} onChange={e => setSpeciesDraft(prev => ({ ...prev, commonName: e.target.value }))} placeholder="例如：白頭翁"/></label><label>學名<input value={speciesDraft.scientificName} onChange={e => setSpeciesDraft(prev => ({ ...prev, scientificName: e.target.value }))} placeholder="學名"/></label><label>分類／綱<input value={speciesDraft.className} onChange={e => setSpeciesDraft(prev => ({ ...prev, className: e.target.value }))} placeholder="例如：鳥綱"/></label><label>目<input value={speciesDraft.orderName} onChange={e => setSpeciesDraft(prev => ({ ...prev, orderName: e.target.value }))} placeholder="例如：雀形目"/></label><label>科<input value={speciesDraft.family} onChange={e => setSpeciesDraft(prev => ({ ...prev, family: e.target.value }))} placeholder="例如：鵯科"/></label><label>屬<input value={speciesDraft.genus} onChange={e => setSpeciesDraft(prev => ({ ...prev, genus: e.target.value }))}/></label><label>種<input value={speciesDraft.speciesName} onChange={e => setSpeciesDraft(prev => ({ ...prev, speciesName: e.target.value }))}/></label></div><div className="form-actions"><button className="primary-button" onClick={addCatalogSpecies}>加入名錄</button></div><div className="species-manager-list">{data.speciesCatalog.length ? data.speciesCatalog.map(item => <div className="species-manager-row" key={item.id}><span><strong>{item.commonName}</strong><small>{[item.className,item.orderName,item.family].filter(Boolean).join('／')} {item.scientificName ? ' · ' + item.scientificName : ''}</small></span><button className="secondary-button" onClick={() => toggleCatalogSpecies(item)}>{item.isActive ? '停用' : '重新啟用'}</button></div>) : <p className="helper-text">尚未建立物種名錄。</p>}</div></div>}</>}
         <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前版本：本機資料操作測試版</strong><br/>案件、分區、調查紀錄、打卡及 GPS 軌跡可在本機操作；Android 使用加密 SQLite，網頁預覽使用瀏覽器本機資料。Android 背景 GPS 已接入，仍需實機確認鎖屏定位與各廠牌省電行為；正式多人帳號及雲端同步仍待完成。請勿將此階段當作正式多人資料庫。</span></div>
       </div>
