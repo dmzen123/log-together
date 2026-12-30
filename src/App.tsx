@@ -199,7 +199,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     }
     void refresh()
     return () => { active = false }
-  }, [dataReady, data])
+  }, [dataReady, data.projects, data.records, data.photos, data.attendanceEvents, data.gpsTracks])
   const refreshSyncStatus = async () => {
     setSyncQueueLoading(true)
     try {
