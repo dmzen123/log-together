@@ -1769,7 +1769,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
         await nativeRun(`INSERT INTO sync_queue
           (id, entity_type, entity_id, operation, payload_json, base_payload_json, idempotency_key, status, attempt_count, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-          [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), prior?.base_payload_json ?? (change.basePayload === undefined ? null : JSON.stringify(change.basePayload)), key, now, now])
+          [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), (typeof prior?.base_payload_json === 'string' ? prior.base_payload_json : change.basePayload === undefined ? null : JSON.stringify(change.basePayload)), key, now, now])
       }
       await nativeExecute('COMMIT')
     } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
