@@ -10,6 +10,7 @@
 - 已登入且曾完成授權的裝置，離線時仍可使用已下載的本機案件資料。
 - 每台裝置的本機資料會綁定首次登入帳號；在本機資料尚未具備多人權限隔離前，不允許另一個帳號在同一裝置直接讀取前一帳號的未同步資料。
 - 系統角色分為一般成員、區域管理員、系統管理員；區域管理員不等於系統管理員。
+- 案件另有獨立的案件角色：建立者（owner）、案件管理員（admin）、一般成員（member）；同一案件可有多位管理員。
 - 系統管理員才可建立、停用帳號、重設他人密碼及調整系統角色。
 - 帳號暱稱預設為帳號名稱；使用者可在後續個人設定中修改暱稱。
 
@@ -18,7 +19,7 @@
 Supabase Auth 以帳號名稱的 SHA-256 雜湊產生內部合成地址（雜湊值加上 `@accounts.logtogether.invalid`）。此地址不會顯示給使用者，
 也不代表需要電子郵件信箱。帳號由受保護的 Edge Function 建立，不開放匿名註冊。
 
-資料表 `user_profiles` 保存帳號名稱、暱稱、角色及啟用狀態。
+資料表 `user_profiles` 保存帳號名稱、暱稱、角色及啟用狀態。案件資料使用獨立的 `projects`、`project_members`、`zones`、`observations` 表，並由 PostgreSQL RLS 強制執行案件存取權限。
 `user_mobile_sessions` 以每位使用者一筆資料鎖定手機裝置；第二台不同手機
 無法取得使用權，必須先在原手機登出或由系統管理員清除舊裝置登入狀態。
 
@@ -28,6 +29,21 @@ Edge Function `manage-accounts` 只允許已啟用的 system_admin 呼叫，
 並使用伺服器端 service-role key 建立帳號、調整狀態及重設密碼。
 service-role key 絕不可放進前端環境變數或提交到 Git。
 
+## 案件成員與資料權限
+
+第二個 migration `202612300002_case_membership_rls.sql` 建立案件權限基礎：
+
+- 新案件建立時，建立者自動成為該案件唯一的 owner。
+- owner 可指派多位 admin；owner 與 admin 均可管理案件成員及分區。
+- 案件成員只能讀取自己加入的案件、成員名單、分區及該案件調查紀錄。
+- 案件管理員可新增／移除成員；新增時以帳號名稱查找已啟用帳號，不必公開列出全系統帳號。
+- owner 不可被移除或降級；案件可以有多位 admin。
+- 調查紀錄只能由原作者修改或刪除；案件 owner/admin 也不能修改其他人的紀錄。
+- 刪除有調查紀錄的分區會被外鍵限制，避免誤刪資料。
+- 區域管理員不會自動看到所有案件；系統管理員的帳號管理權也不會自動轉成案件成員權限。
+
+此 migration 目前只是已提交的後端程式，尚未在真實 Supabase 專案執行。前端案件資料仍以本機資料為主，尚未把既有案件與真實 user ID 綁定；在後續完成資料綁定與同步前，不可宣稱多人案件權限已正式啟用。
+
 ## 部署前必要條件
 
 LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系統的專案。
@@ -36,7 +52,7 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 
 部署順序：
 1. 建立專用 Supabase 專案（Free 方案即可）。
-2. 在 SQL Editor 執行 `supabase/migrations/202612300001_account_auth.sql`。
+2. 依序在 SQL Editor 執行 `supabase/migrations/202612300001_account_auth.sql` 與 `supabase/migrations/202612300002_case_membership_rls.sql`。
 3. 設定 Edge Function secrets：`SUPABASE_URL`、`SUPABASE_ANON_KEY`、
    `SUPABASE_SERVICE_ROLE_KEY`，僅在 Supabase 伺服器端設定。
 4. 部署 `manage-accounts` Edge Function。
@@ -59,4 +75,6 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 - 尚未部署 Edge Function 或執行 SQL migration。
 - 前端登入閘門、帳號管理畫面、個人暱稱／密碼設定及離線授權快取已有初版程式；仍待專案設定與端到端測試。
 - 尚未完成第二台手機拒絕登入的實際測試。
+- 案件成員管理與 RLS migration 尚未在真實 Supabase 專案執行或端到端驗證。
+- 前端尚未整合真實案件成員管理介面及本機／雲端案件資料同步。
 - 本機既有案件資料仍沒有可靠的真實 user ID 對應；不可在未完成帳號綁定及資料遷移前，直接開啟雲端 RLS 同步。
