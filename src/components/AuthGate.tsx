@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from '../App'
-import { isAuthConfigured, restoreSession, signIn, signOut } from '../services/auth'
-import type { AccountProfile, isAuthPartiallyConfigured } from '../services/auth'
+import { isAuthConfigured, isAuthPartiallyConfigured, restoreSession, signIn, signOut } from '../services/auth'
+import type { AccountProfile } from '../services/auth'
 import AccountManagement from './AccountManagement'
 import './auth.css'
 
