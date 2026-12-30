@@ -1,7 +1,6 @@
 import { getSyncAccessToken } from './auth'
 import {
   loadGpsTrackPointsAfter,
-  type AppData,
   type GpsTrackPoint,
   type Project,
   type SurveyRecord,
@@ -11,7 +10,8 @@ import {
   type ObservationPhoto,
 } from './storage'
 import { mergeThreeWay } from './sync'
-import type { SyncQueueItem, SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
+import type { SyncQueueItem } from './storage'
+import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
 
 const BASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
@@ -129,7 +129,7 @@ function canonical(entityType: SyncQueueItem['entityType'], value: JsonRow, remo
   }
   return value
 }
-function mergedPayload(entityType: SyncQueueItem['entityType'], original: JsonRow, canonicalValue: JsonRow): JsonRow {
+function mergedPayload(original: JsonRow, canonicalValue: JsonRow): JsonRow {
   return { ...original, ...canonicalValue }
 }
 async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): Promise<{ payload: JsonRow; conflicts: SyncFieldConflict[] }> {
@@ -146,7 +146,7 @@ async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): P
     localUpdatedAt: String(localPayload.updatedAt ?? ''),
     remoteUpdatedAt: String(remoteRows[0].updated_at ?? ''),
   })
-  return { payload: mergedPayload(item.entityType, localPayload, result.merged), conflicts: result.conflicts }
+  return { payload: mergedPayload(localPayload, result.merged), conflicts: result.conflicts }
 }
 
 async function pushGpsPoints(trackId: string): Promise<void> {
