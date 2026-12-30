@@ -281,7 +281,7 @@ function normalizeAppData(value: unknown): AppData {
           // Nickname-only legacy entries are demonstration labels, not identities.
           // Never preserve them as if they represented real case members.
           members: Array.isArray(project.memberAccounts) && project.memberAccounts.length
-            ? [...new Set(project.memberAccounts.map(member => member.nickname.trim()).filter(Boolean))]
+            ? [...new Set(project.memberAccounts.map(member => String(member.nickname ?? '').trim()).filter(Boolean))]
             : ['目前使用者'],
         }
       }),
