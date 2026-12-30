@@ -1670,6 +1670,7 @@ export type SyncQueueItem = {
   entityId: string
   operation: 'create' | 'update' | 'delete'
   payload: unknown
+  basePayload?: unknown
   idempotencyKey: string
   status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict'
   attemptCount: number
@@ -1719,6 +1720,7 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
       entityType: entity.type, entityId: entity.id,
       operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
       payload: entity.value,
+      basePayload: old?.value,
       lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
     })
   }
@@ -1726,7 +1728,7 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
     if (current.has(key)) continue
     changes.push({
       entityType: entity.type, entityId: entity.id, operation: 'delete',
-      payload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
+      payload: entity.value, basePayload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
     })
   }
   return changes
@@ -1738,7 +1740,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
   if (!changes.length) return
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
-    const priorRows = await nativeQuery("SELECT entity_type, entity_id, operation FROM sync_queue WHERE status IN ('pending', 'failed')")
+    const priorRows = await nativeQuery("SELECT entity_type, entity_id, operation, base_payload_json FROM sync_queue WHERE status IN ('pending', 'failed')")
     await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
       for (const change of changes) {
@@ -1750,9 +1752,9 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
         const id = createId()
         const key = [change.entityType, change.entityId, operation, now].join(':')
         await nativeRun(`INSERT INTO sync_queue
-          (id, entity_type, entity_id, operation, payload_json, idempotency_key, status, attempt_count, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-          [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), key, now, now])
+          (id, entity_type, entity_id, operation, payload_json, base_payload_json, idempotency_key, status, attempt_count, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+          [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), prior?.base_payload_json ?? (change.basePayload === undefined ? null : JSON.stringify(change.basePayload)), key, now, now])
       }
       await nativeExecute('COMMIT')
     } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
@@ -1764,7 +1766,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
       const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
       if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
       const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
-      output.push({ kind: 'queue', ...change, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
+      output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
     }
     return output
   }
@@ -1806,7 +1808,7 @@ export async function listSyncQueue(): Promise<SyncQueueItem[]> {
     return rows.map(row => ({
       id: asString(row.id), entityType: asString(row.entity_type) as SyncEntityType,
       entityId: asString(row.entity_id), operation: asString(row.operation) as SyncQueueItem['operation'],
-      payload: JSON.parse(asString(row.payload_json, 'null')), idempotencyKey: asString(row.idempotency_key),
+      payload: JSON.parse(asString(row.payload_json, 'null')), basePayload: row.base_payload_json ? JSON.parse(asString(row.base_payload_json)) : undefined, idempotencyKey: asString(row.idempotency_key),
       status: asString(row.status) as SyncQueueItem['status'], attemptCount: asNumber(row.attempt_count),
       lastError: asString(row.last_error) || undefined, lastAttemptAt: asString(row.last_attempt_at) || undefined,
       nextAttemptAt: asString(row.next_attempt_at) || undefined, createdAt: asString(row.created_at), updatedAt: asString(row.updated_at),
