@@ -1310,6 +1310,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   function openNewProject() {
     setEditingProjectId(null)
     setProjectDraft({ name: '', description: '' })
+    setPage('projects')
     setProjectForm(true)
   }
   function saveProject() {
