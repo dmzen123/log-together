@@ -12,6 +12,7 @@ import {
  */
 export type SqlExecutor = {
   execute(statement: string): Promise<unknown>
+  query?(statement: string): Promise<{ values?: Record<string, unknown>[] }>
 }
 
 /**
@@ -32,6 +33,37 @@ export async function applyLocalDatabaseSchema(
     for (const statement of LOCAL_DATABASE_SCHEMA) {
       await database.execute(statement)
     }
+
+    // Upgrade the original membership role constraint without losing existing rows.
+    // Older installations allowed only 'creator' and 'member'; the current
+    // account model also needs multiple case administrators.
+    if (database.query) {
+      const membershipSchema = await database.query(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'project_members'",
+      )
+      const definition = String(membershipSchema.values?.[0]?.sql ?? '')
+      if (definition && !definition.includes("'admin'")) {
+        await database.execute('DROP INDEX IF EXISTS idx_project_members_user')
+        await database.execute('ALTER TABLE project_members RENAME TO project_members_legacy')
+        await database.execute(`CREATE TABLE project_members (
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          membership_role TEXT NOT NULL DEFAULT 'member'
+            CHECK (membership_role IN ('creator', 'owner', 'admin', 'member')),
+          joined_at TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          removed_at TEXT,
+          PRIMARY KEY (project_id, user_id)
+        )`)
+        await database.execute(`INSERT INTO project_members
+          (project_id, user_id, membership_role, joined_at, sort_order, removed_at)
+          SELECT project_id, user_id, membership_role, joined_at, sort_order, removed_at
+          FROM project_members_legacy`)
+        await database.execute('DROP TABLE project_members_legacy')
+        await database.execute('CREATE INDEX IF NOT EXISTS idx_project_members_user ON project_members(user_id, removed_at)')
+      }
+    }
+
     for (const statement of LOCAL_DATABASE_SEED) {
       await database.execute(statement)
     }
