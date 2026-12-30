@@ -1773,7 +1773,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
           await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
           const refreshed = refreshConflictedQueueItem({ operation: String(prior.operation), payload: null, updatedAt: '' }, change, now)
           await nativeRun('UPDATE sync_queue SET operation = ?, payload_json = ?, updated_at = ? WHERE id = ?',
-            [refreshed.operation, JSON.stringify(refreshed.payload), refreshed.updatedAt, prior.id])
+            [refreshed.operation, JSON.stringify(refreshed.payload), refreshed.updatedAt, String(prior.id)])
           const unresolved = await nativeQuery(
             "SELECT id, field_name FROM sync_conflicts WHERE entity_type = ? AND entity_id = ? AND status = 'unresolved'",
             [change.entityType, change.entityId],
@@ -1781,7 +1781,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
           const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
           for (const conflict of unresolved) {
             await nativeRun('UPDATE sync_conflicts SET local_value_json = ? WHERE id = ?',
-              [JSON.stringify(latestPayload[String(conflict.field_name)] ?? null), conflict.id])
+              [JSON.stringify(latestPayload[String(conflict.field_name)] ?? null), String(conflict.id)])
           }
           continue
         }
@@ -2069,7 +2069,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
           "SELECT COUNT(*) AS count FROM sync_conflicts WHERE entity_type = ? AND entity_id = ? AND status = 'unresolved'",
           [conflict.entityType, conflict.entityId],
         )
-        const nextStatus = nextQueueStatusAfterConflictResolution(resolution, asNumber(remainingRows[0]?.count))
+        const nextStatus = nextQueueStatusAfterConflictResolution(asNumber(remainingRows[0]?.count))
         await nativeRun('UPDATE sync_queue SET status = ?, base_payload_json = ?, payload_json = ?, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?',
           [nextStatus, JSON.stringify(base), JSON.stringify(payload), now, queue.id])
       }
@@ -2088,7 +2088,7 @@ export async function resolveSyncConflict(id: string, resolution: 'local' | 'rem
     item.entityId === conflict.entityId &&
     item.status === 'unresolved',
   ).length
-  const nextQueueStatus = nextQueueStatusAfterConflictResolution(resolution, remainingUnresolved)
+  const nextQueueStatus = nextQueueStatusAfterConflictResolution(remainingUnresolved)
   const updated = next.map(item => {
     if (item.kind === 'queue' && queue && item.id === queue.id) return {
       ...item,
