@@ -1938,7 +1938,7 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
 
 export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged'): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
-  const status = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
+  const status: SyncConflictItem['status'] = resolution === 'local' ? 'resolved_local' : resolution === 'remote' ? 'resolved_remote' : 'resolved_merged'
   if (activeAdapter === 'sqlite') {
     await nativeRun('UPDATE sync_conflicts SET status = ?, resolved_at = ? WHERE id = ?', [status, new Date().toISOString(), id])
     return
