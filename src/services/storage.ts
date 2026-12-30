@@ -1765,10 +1765,12 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
     await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
       for (const change of changes) {
-        const prior = priorRows.find(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
+        const matchingPrior = priorRows.filter(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
+        const prior = matchingPrior.find(row => row.status === 'conflict') ?? matchingPrior[0]
         if (prior?.status === 'conflict') {
           // Keep edits behind the existing unresolved conflict instead of
           // creating a second pending item that could bypass conflict review.
+          await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
           const operation = prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
           await nativeRun('UPDATE sync_queue SET operation = ?, payload_json = ?, updated_at = ? WHERE id = ?',
             [operation, JSON.stringify(change.payload), now, prior.id])
