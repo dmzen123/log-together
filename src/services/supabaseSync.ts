@@ -297,9 +297,13 @@ async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
       method: 'POST', body: JSON.stringify({ expiresIn: 3600 }),
     })
     const signedBody = await signed.json() as { signedURL?: string }
-    if (signedBody.signedURL) {
+    if (!signedBody.signedURL) throw new Error('雲端照片下載網址取得失敗')
+    {
       const url = signedBody.signedURL.startsWith('http') ? signedBody.signedURL : BASE_URL + '/storage/v1' + signedBody.signedURL
-      const blob = await (await fetch(url, { headers: { apikey: ANON_KEY } })).blob()
+      const response = await fetch(url, { headers: { apikey: ANON_KEY } })
+      if (!response.ok) throw new Error('雲端照片下載失敗 (' + response.status + ')')
+      const blob = await response.blob()
+      if (!blob.type.startsWith('image/')) throw new Error('雲端檔案不是有效照片')
       localUri = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('照片下載讀取失敗'))
