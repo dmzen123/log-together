@@ -9,7 +9,7 @@ export type AccountProfile = {
   role: AccountRole
   approvalStatus: 'approved' | 'pending' | 'disabled'
 }
-type AuthSession = { access_token: string; refresh_token: string; expires_at?: number; user: { id: string } }
+type AuthSession = { access_token: string; refresh_token: string; expires_at?: number; expires_in?: number; user: { id: string } }
 type CachedAuth = { session: AuthSession; profile: AccountProfile; savedAt: string }
 const DEVICE_KEY = 'log-together-device-v1'
 const config = {
@@ -80,7 +80,8 @@ export async function signIn(accountName: string, password: string): Promise<Acc
     method: 'POST',
     body: JSON.stringify({ email: syntheticEmail(normalized), password }),
   })
-  const session = await responseJson<AuthSession>(response)
+  const received = await responseJson<AuthSession>(response)
+  const session: AuthSession = { ...received, expires_at: received.expires_at ?? Math.floor(Date.now() / 1000) + (received.expires_in ?? 3600) }
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
     await claimPhone(session.access_token)
@@ -101,13 +102,14 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
         method: 'POST',
         body: JSON.stringify({ refresh_token: session.refresh_token }),
       })
-      session = await responseJson<AuthSession>(refreshed)
+      const received = await responseJson<AuthSession>(refreshed)
+      session = { ...received, expires_at: received.expires_at ?? Math.floor(Date.now() / 1000) + (received.expires_in ?? 3600) }
     }
     const userResponse = await request('/auth/v1/user', {}, session.access_token)
     const user = await responseJson<{ id: string }>(userResponse)
     const profile = await loadProfile(user.id, session.access_token)
     await claimPhone(session.access_token)
-    writeCache({ session, profile, savedAt: new Date().toISOString() })
+    await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return { profile, offline: false }
   } catch (error) {
     if (error instanceof TypeError) {
