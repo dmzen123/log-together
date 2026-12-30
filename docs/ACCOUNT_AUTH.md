@@ -101,13 +101,13 @@ This is a data foundation only: upload/download, conflict resolution UI, and clo
 
 ## Offline sync queue foundation
 
-Local workspace saves now compare the last committed snapshot with the new snapshot and append changed entities to a durable local queue. Supported queue entities are cases, zones, observations, photos, attendance events, and GPS track metadata. GPS point streams remain in their dedicated paged storage path and are intentionally not expanded into one queue row per location fix.
+Local workspace saves now compare the last committed snapshot with the new snapshot and append changed entities to a durable local queue. Supported queue entities are cases, zones, observations and their edit history, photos, attendance events, and GPS track metadata. GPS point streams remain in their dedicated paged storage path and are intentionally not expanded into one queue row per location fix.
 
 - New entities become `create`; changed entities become `update`; removed entities and soft-deleted observations/tracks become `delete`.
 - Pending/failed work for the same entity is coalesced to the newest local state. An item already in flight or marked synced is not silently overwritten.
-- Every queue item carries an idempotency key, payload snapshot, attempt count, last error, and retry schedule.
+- Every queue item carries an idempotency key, payload snapshot, attempt count, last error, and retry schedule. A separate `conflict` state prevents field conflicts from being mistaken for transient network failures.
 - Retry delay uses exponential backoff starting at 30 seconds and capped at 24 hours. Failed items can be returned to the pending queue by the user.
 - Native Android stores queue/conflict rows in the SQLCipher-backed SQLite database. Browser mode stores them in the existing IndexedDB database; the localStorage fallback uses a separate queue key.
-- Conflict rows preserve both local and remote field values and timestamps. Resolution status can be retained without discarding the original values.
+- Conflict rows preserve both local and remote field values and timestamps. Conflict queue entries are held aside from retryable failures; resolution status can be retained without discarding the original values.
 
 This phase does not enable cloud transport. The queue is durable local preparation, not proof that data has reached a server. A dedicated LOG TOGETHER Supabase project, authenticated upload/download adapter, field-level merge engine, photo upload flow, and paged GPS point transfer are still required before users can perform a real manual sync.
