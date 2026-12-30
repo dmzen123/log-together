@@ -36,8 +36,11 @@ function deviceId(): string {
   }
   return value
 }
-function syntheticEmail(accountName: string): string {
-  return `${accountName.trim().toLocaleLowerCase('en-US')}@accounts.logtogether.invalid`
+async function syntheticEmail(accountName: string): Promise<string> {
+  const normalized = accountName.trim().toLocaleLowerCase('en-US')
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized))
+  const localPart = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
+  return `${localPart}@accounts.logtogether.invalid`
 }
 async function request(path: string, init: RequestInit = {}, token?: string): Promise<Response> {
   return fetch(`${config.url}${path}`, {
@@ -78,7 +81,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   if (!normalized || password.length < 6) throw new Error('請輸入帳號及至少 6 個字元的密碼')
   const response = await request('/auth/v1/token?grant_type=password', {
     method: 'POST',
-    body: JSON.stringify({ email: syntheticEmail(normalized), password }),
+    body: JSON.stringify({ email: await syntheticEmail(normalized), password }),
   })
   const received = await responseJson<AuthSession>(response)
   const session: AuthSession = { ...received, expires_at: received.expires_at ?? Math.floor(Date.now() / 1000) + (received.expires_in ?? 3600) }
