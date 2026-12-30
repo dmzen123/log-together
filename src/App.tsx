@@ -6,6 +6,7 @@ import './App.css'
 import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import type { AccountProfile } from './services/auth'
+import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
 
@@ -116,6 +117,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const isAdmin = profile?.role === 'system_admin'
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [selectedZoneId, setSelectedZoneId] = useState('')
+  const [memberProject, setMemberProject] = useState<Project | null>(null)
   const [notice, setNotice] = useState('')
   const [projectForm, setProjectForm] = useState(false)
   const [showArchivedProjects, setShowArchivedProjects] = useState(false)
@@ -1395,10 +1397,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   function manageMembers(project: Project) {
     if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以管理成員'); return }
     if (!project.remoteId || project.syncStatus !== 'synced') {
-      setNotice('這個案件尚未建立雲端對應資料。為避免本機示範名單被誤認為真實權限，請待專用雲端專案及案件同步功能完成後，再使用正式成員管理。')
+      setNotice('這個案件尚未同步至雲端；目前先保留本機權限，正式成員變更需等雲端案件建立後才能進行。')
       return
     }
-    setNotice('案件已具備雲端對應資料；正式成員管理介面正在接續整合。')
+    setMemberProject(project)
   }
   function manageOptionMenu() {
     const choice = window.prompt('要管理哪一類選項？輸入 1 管理棲地，輸入 2 管理行為。', '1')
@@ -1421,7 +1423,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   const projectRecords = useMemo(() => records.filter(r => !r.deletedAt && r.projectId === selectedProjectId && r.zoneId === selectedZoneId).sort((a, b) => `${b.surveyDate} ${b.surveyTime}`.localeCompare(`${a.surveyDate} ${a.surveyTime}`)), [records, selectedProjectId, selectedZoneId])
 
-  return <div className="app-shell">
+  return <><div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">✳</div><div><strong>LOG TOGETHER</strong><small>一起來記錄</small></div></div>
       <div className="side-caption">工作空間</div>
@@ -1467,6 +1469,6 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         <div className="prototype-disclaimer"><span>ⓘ</span><span><strong>目前版本：本機資料操作測試版</strong><br/>案件、分區、調查紀錄、打卡及 GPS 軌跡可在本機操作；Android 使用加密 SQLite，網頁預覽使用瀏覽器本機資料。Android 背景 GPS 已接入，仍需實機確認鎖屏定位與各廠牌省電行為；正式多人帳號及雲端同步仍待完成。請勿將此階段當作正式多人資料庫。</span></div>
       </div>
     </main>
-  </div>
+  </div>{memberProject && <CaseMemberManagement projectId={memberProject.remoteId ?? memberProject.id} projectName={memberProject.name} offline={offline} onClose={() => setMemberProject(null)}/>}</>
 }
 export default App
