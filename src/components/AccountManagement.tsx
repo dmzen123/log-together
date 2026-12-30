@@ -36,7 +36,7 @@ export default function AccountManagement({ onClose }: Props) {
   }
   async function update(userId: string, patch: Record<string, string>) {
     setBusy(true); setError(''); setMessage('')
-    try { await manageAccounts({ action: 'update', userId, ...patch }); setMessage('帳號資料已更新'); await refresh() }
+    try { if (patch.resetMobileSession) { await manageAccounts({ action: 'reset-mobile-session', userId }); setMessage('已解除此帳號的手機登入鎖定') } else { await manageAccounts({ action: 'update', userId, ...patch }); setMessage('帳號資料已更新') } await refresh() }
     catch (reason) { setError(reason instanceof Error ? reason.message : '更新帳號失敗') }
     finally { setBusy(false) }
   }
@@ -71,7 +71,7 @@ export default function AccountManagement({ onClose }: Props) {
         <div className="account-row-actions">
           <select aria-label="調整角色" value={item.role} disabled={busy} onChange={event => update(item.user_id, { role: event.target.value })}><option value="member">一般成員</option><option value="regional_admin">區域管理員</option><option value="system_admin">系統管理員</option></select>
           <button onClick={() => update(item.user_id, { approvalStatus: item.approval_status === 'disabled' ? 'approved' : 'disabled' })} disabled={busy}>{item.approval_status === 'disabled' ? '重新啟用' : '停用'}</button>
-          <button onClick={() => { setResetFor(resetFor === item.user_id ? '' : item.user_id); setResetPassword('') }} disabled={busy}>重設密碼</button>
+          <button onClick={() => { setResetFor(resetFor === item.user_id ? '' : item.user_id); setResetPassword('') }} disabled={busy}>重設密碼</button><button onClick={() => update(item.user_id, { resetMobileSession: 'true' })} disabled={busy}>解除手機登入</button>
         </div>
         {resetFor === item.user_id && <div className="account-reset"><input type="password" value={resetPassword} onChange={event => setResetPassword(event.target.value)} minLength={6} placeholder="輸入新密碼（至少 6 字元）"/><button onClick={() => resetPasswordFor(item.user_id)} disabled={busy}>確認重設</button></div>}
       </article>)}</div>
