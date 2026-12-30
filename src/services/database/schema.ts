@@ -28,6 +28,19 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     applied_at TEXT NOT NULL
   )`,
 
+  `CREATE TABLE IF NOT EXISTS auth_device_owner (
+    id TEXT PRIMARY KEY NOT NULL CHECK (id = 'current'),
+    user_id TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    bound_at TEXT NOT NULL
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS auth_session (
+    id TEXT PRIMARY KEY NOT NULL CHECK (id = 'current'),
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+
   `CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL,

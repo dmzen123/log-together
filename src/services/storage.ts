@@ -1737,6 +1737,101 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   return write
 }
 
+/** Bind local workspace data to the first authenticated account on this device. */
+export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountName: string } | null> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery("SELECT user_id, account_name FROM auth_device_owner WHERE id = 'current'")
+    const row = rows[0]
+    return row && typeof row.user_id === 'string' && typeof row.account_name === 'string'
+      ? { userId: row.user_id, accountName: row.account_name }
+      : null
+  }
+  if (typeof indexedDB === 'undefined') {
+    const raw = localStorage.getItem('log-together-device-owner-v1')
+    if (!raw) return null
+    try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
+  }
+  const db = await openBrowserDatabase()
+  try {
+    return await new Promise<{ userId: string; accountName: string } | null>((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readonly')
+      const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+      request.onsuccess = () => {
+        const value = request.result as { userId?: unknown; accountName?: unknown } | undefined
+        resolve(value && typeof value.userId === 'string' && typeof value.accountName === 'string'
+          ? { userId: value.userId, accountName: value.accountName }
+          : null)
+      }
+      request.onerror = () => reject(request.error ?? new Error('Unable to read local account binding'))
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to read local account binding'))
+    })
+  } finally { db.close() }
+}
+
+export async function bindAuthDeviceOwner(userId: string, accountName: string): Promise<void> {
+  const current = await loadAuthDeviceOwner()
+  if (current && current.userId !== userId) {
+    throw new Error(`這台裝置的本機資料已綁定帳號「${current.accountName}」。為避免不同帳號看到彼此的未同步資料，目前不允許直接切換帳號。`)
+  }
+  if (current) return
+  if (Capacitor.isNativePlatform()) {
+    await nativeRun(
+      `INSERT OR IGNORE INTO auth_device_owner (id, user_id, account_name, bound_at)
+       VALUES ('current', ?, ?, ?)`,
+      [userId, accountName, new Date().toISOString()],
+    )
+    const saved = await loadAuthDeviceOwner()
+    if (!saved || saved.userId !== userId) throw new Error('無法確認此裝置的帳號綁定，登入已取消')
+    return
+  }
+  if (typeof indexedDB === 'undefined') {
+    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+    return
+  }
+  const db = await openBrowserDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(OBJECT_STORE, 'readwrite')
+      transaction.objectStore(OBJECT_STORE).put({ userId, accountName }, 'auth-device-owner')
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local account binding'))
+      transaction.onabort = () => reject(transaction.error ?? new Error('Local account binding transaction aborted'))
+    })
+  } finally { db.close() }
+}
+
+/** Store auth tokens in SQLCipher on native devices; browser preview uses localStorage. */
+export async function loadAuthSessionCache(): Promise<string | null> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    const rows = await nativeQuery("SELECT payload_json FROM auth_session WHERE id = 'current'")
+    return typeof rows[0]?.payload_json === 'string' ? rows[0].payload_json as string : null
+  }
+  if (typeof localStorage === 'undefined') return null
+  return localStorage.getItem('log-together-auth-v1')
+}
+
+export async function saveAuthSessionCache(payload: string | null): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await initializeNativeDatabase()
+    if (payload === null) {
+      await nativeRun("DELETE FROM auth_session WHERE id = 'current'", [])
+      return
+    }
+    await nativeRun(
+      `INSERT INTO auth_session (id, payload_json, updated_at)
+       VALUES ('current', ?, ?)
+       ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
+      [payload, new Date().toISOString()],
+    )
+    return
+  }
+  if (typeof localStorage === 'undefined') throw new Error('No supported session storage is available')
+  if (payload === null) localStorage.removeItem('log-together-auth-v1')
+  else localStorage.setItem('log-together-auth-v1', payload)
+}
+
 export function createId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }

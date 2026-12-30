@@ -172,3 +172,5 @@
 
 /* Keep member names readable on narrow case cards. */
 .project-card-bottom{flex-wrap:wrap;line-height:1.6}.project-card-bottom span:last-child{min-width:0;overflow-wrap:anywhere}
+
+.account-name-label{font-size:10px;color:#60745f}.top-account-button{border:1px solid #dce5d8;background:#f2f6ef;color:#416447;border-radius:7px;padding:6px 9px;font-size:10px;font-weight:600}@media(max-width:650px){.top-actions{gap:7px}.account-name-label{font-size:9px;max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top-account-button{padding:5px 7px;font-size:9px}.prototype-tag{font-size:8px;padding:4px 7px}}

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - phase-4/local-first-architecture
+      - feature/account-auth
   pull_request:
     branches:
       - main
