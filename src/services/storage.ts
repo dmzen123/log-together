@@ -1866,6 +1866,26 @@ export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
     .map(({ kind: _kind, ...item }) => item).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/** Re-queue interrupted uploads after app restart; remote operations are idempotent. */
+export async function recoverInterruptedSyncQueue(): Promise<number> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  if (activeAdapter === 'sqlite') {
+    const rows = await nativeQuery("SELECT COUNT(*) AS count FROM sync_queue WHERE status = 'uploading'")
+    await nativeRun("UPDATE sync_queue SET status = 'pending', last_error = '應用程式中斷，已排回同步佇列', next_attempt_at = NULL, updated_at = ? WHERE status = 'uploading'", [now])
+    return asNumber(rows[0]?.count)
+  }
+  const items = await readAllBrowserSyncItems()
+  let count = 0
+  const next = items.map(item => {
+    if (item.kind !== 'queue' || item.status !== 'uploading') return item
+    count += 1
+    return { ...item, status: 'pending' as const, lastError: '應用程式中斷，已排回同步佇列', nextAttemptAt: undefined, updatedAt: now }
+  })
+  if (count) await writeAllBrowserSyncItems(next)
+  return count
+}
+
 export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]> {
   const now = new Date().toISOString()
   return (await listSyncQueue())
