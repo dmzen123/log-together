@@ -146,12 +146,14 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         ...loaded,
         projects: profile ? loaded.projects.map(project => ({
           ...project,
-          creatorUserId: project.creatorUserId ?? profile.userId,
-          memberAccounts: project.memberAccounts?.length ? project.memberAccounts : [{ userId: profile.userId, nickname: profile.nickname, role: 'owner' as const }],
-          members: project.memberAccounts?.length ? project.members : [profile.nickname],
+          creatorUserId: !project.creatorUserId || project.creatorUserId === 'local-user' ? profile.userId : project.creatorUserId,
+          memberAccounts: !project.memberAccounts?.length || project.memberAccounts.every(member => member.userId === 'local-user' || member.userId.startsWith('local-member-'))
+            ? [{ userId: profile.userId, nickname: profile.nickname, role: 'owner' as const }]
+            : project.memberAccounts,
+          members: !project.memberAccounts?.length || project.memberAccounts.every(member => member.userId === 'local-user' || member.userId.startsWith('local-member-')) ? [profile.nickname] : project.members,
           syncStatus: project.syncStatus ?? 'local' as const,
         })) : loaded.projects,
-        records: profile ? loaded.records.map(record => ({ ...record, authorUserId: record.authorUserId ?? profile.userId })) : loaded.records,
+        records: profile ? loaded.records.map(record => ({ ...record, authorUserId: !record.authorUserId || record.authorUserId === 'local-user' ? profile.userId : record.authorUserId })) : loaded.records,
         gpsTracks: recoveredTracks,
         gpsTrackPoints: loaded.gpsTrackPoints.filter(point => !pendingMergeIds.has(point.trackId)),
       }
