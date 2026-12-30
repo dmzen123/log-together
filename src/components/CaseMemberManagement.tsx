@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addCaseMember, listCaseMembers, listAvailableCaseAccounts, listVisibleApprovedAccounts, removeCaseMember } from '../services/auth'
+import { addCaseMember, listCaseMembers, listAvailableCaseAccounts, listVisibleApprovedAccounts, removeCaseMember, updateCaseMemberRole } from '../services/auth'
 import type { AvailableCaseAccount, CaseMemberAccount } from '../services/auth'
 import type { ProjectMemberIdentity } from '../services/storage'
 
@@ -12,10 +12,11 @@ type Props = {
   localMembers: ProjectMemberIdentity[]
   onAddLocal: (account: AvailableCaseAccount, role: 'member' | 'admin') => void
   onRemoveLocal: (userId: string) => void
+  onRoleChangeLocal: (userId: string, role: 'member' | 'admin') => void
   onClose: () => void
 }
 
-export default function CaseMemberManagement({ projectId, projectName, offline, localMode, localMembers, onAddLocal, onRemoveLocal, onClose }: Props) {
+export default function CaseMemberManagement({ projectId, projectName, offline, localMode, localMembers, onAddLocal, onRemoveLocal, onRoleChangeLocal, onClose }: Props) {
   const [members, setMembers] = useState<CaseMemberAccount[]>([])
   const [availableAccounts, setAvailableAccounts] = useState<AvailableCaseAccount[]>([])
   const [accountName, setAccountName] = useState('')
@@ -97,6 +98,17 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
     finally { setBusy(false) }
   }
 
+  async function changeRole(userId: string, nextRole: 'member' | 'admin') {
+    if (offline || busy) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      if (localMode) onRoleChangeLocal(userId, nextRole)
+      else { await updateCaseMemberRole(projectId, userId, nextRole); await refresh() }
+      setMessage(nextRole === 'admin' ? '已升級為案件管理員' : '已調整為一般成員')
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '變更案件角色失敗') }
+    finally { setBusy(false) }
+  }
+
   return <div className="account-overlay" role="dialog" aria-modal="true" aria-label="案件成員管理">
     <section className="account-dialog">
       <header><div><span>CASE MEMBERS</span><h2>案件成員管理</h2><p>{projectName}</p></div><button onClick={onClose} aria-label="關閉">×</button></header>
@@ -119,7 +131,13 @@ export default function CaseMemberManagement({ projectId, projectName, offline, 
         const isOwner = member.membership_role === 'owner'
         return <article key={member.user_id}>
           <div className="account-row-main"><strong>{name}</strong><span>{member.user_profiles?.account_name ?? ''}</span><small>{isOwner ? '案件建立者' : member.membership_role === 'admin' ? '案件管理員' : '一般成員'}</small></div>
-          {!isOwner && <div className="account-row-actions"><button onClick={() => remove(member.user_id)} disabled={offline || busy}>移出案件</button></div>}
+          {!isOwner && <div className="account-row-actions">
+            <label className="sr-only" htmlFor={`case-role-${member.user_id}`}>調整{name}的案件角色</label>
+            <select id={`case-role-${member.user_id}`} value={member.membership_role === 'admin' ? 'admin' : 'member'} disabled={offline || busy} onChange={event => void changeRole(member.user_id, event.target.value as 'member' | 'admin')}>
+              <option value="member">一般成員</option><option value="admin">案件管理員</option>
+            </select>
+            <button onClick={() => remove(member.user_id)} disabled={offline || busy}>移出案件</button>
+          </div>}
         </article>
       })}{displayedMembers.length === 0 && !error && <p>目前沒有可顯示的案件成員。</p>}</div>
     </section>
