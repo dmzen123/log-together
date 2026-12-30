@@ -665,10 +665,6 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[]): Promise<voi
     localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
     return
   }
-  if (typeof indexedDB === 'undefined') {
-    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
-    return
-  }
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
@@ -1787,6 +1783,10 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
     )
     const saved = await loadAuthDeviceOwner()
     if (!saved || saved.userId !== userId) throw new Error('無法確認此裝置的帳號綁定，登入已取消')
+    return
+  }
+  if (typeof indexedDB === 'undefined') {
+    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
     return
   }
   const db = await openBrowserDatabase()
