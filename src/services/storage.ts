@@ -1761,11 +1761,28 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
   if (!changes.length) return
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
-    const priorRows = await nativeQuery("SELECT entity_type, entity_id, operation, base_payload_json FROM sync_queue WHERE status IN ('pending', 'failed')")
+    const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
     await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
       for (const change of changes) {
         const prior = priorRows.find(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
+        if (prior?.status === 'conflict') {
+          // Keep edits behind the existing unresolved conflict instead of
+          // creating a second pending item that could bypass conflict review.
+          const operation = prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
+          await nativeRun('UPDATE sync_queue SET operation = ?, payload_json = ?, updated_at = ? WHERE id = ?',
+            [operation, JSON.stringify(change.payload), now, prior.id])
+          const unresolved = await nativeQuery(
+            "SELECT id, field_name FROM sync_conflicts WHERE entity_type = ? AND entity_id = ? AND status = 'unresolved'",
+            [change.entityType, change.entityId],
+          )
+          const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
+          for (const conflict of unresolved) {
+            await nativeRun('UPDATE sync_conflicts SET local_value_json = ? WHERE id = ?',
+              [JSON.stringify(latestPayload[String(conflict.field_name)] ?? null), conflict.id])
+          }
+          continue
+        }
         await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
         // A not-yet-uploaded create followed by delete cancels out locally.
         if (prior?.operation === 'create' && change.operation === 'delete') continue
@@ -1782,8 +1799,24 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
     return
   }
   const buildEntries = (existing: SyncStoreItem[]): SyncStoreItem[] => {
-    const output: SyncStoreItem[] = []
+    const output: SyncStoreItem[] = existing
+      .filter(item => item.kind !== 'queue' || !['pending', 'failed'].includes(item.status) ||
+        !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
+      .map(item => {
+        if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
+        const change = changes.find(value => value.entityType === item.entityType && value.entityId === item.entityId)
+        if (!change) return item
+        const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
+        return { ...item, localValue: latestPayload[item.fieldName] ?? null }
+      })
     for (const change of changes) {
+      const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
+      if (priorConflict?.kind === 'queue') {
+        // Reuse the blocked queue entry; never create a pending duplicate.
+        const operation = priorConflict.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
+        output.push({ ...priorConflict, operation, payload: change.payload, updatedAt: now })
+        continue
+      }
       const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
       if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
       const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
@@ -1801,7 +1834,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
         request.onsuccess = () => {
           const old = request.result as SyncStoreItem[]
           const entries = buildEntries(old)
-          for (const item of old) if (item.kind === 'queue' && (item.status === 'pending' || item.status === 'failed') && changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId)) store.delete(item.id)
+          store.clear()
           for (const entry of entries) store.put(entry)
         }
         tx.oncomplete = () => resolve()
@@ -1812,9 +1845,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
     return
   }
   const queue = readLocalStorageSyncItems()
-  const entries = buildEntries(queue)
-  const retained = queue.filter(item => item.kind !== 'queue' || !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId) || (item.status !== 'pending' && item.status !== 'failed'))
-  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...retained, ...entries]))
+  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(buildEntries(queue)))
 }
 
 function readLocalStorageSyncItems(): SyncStoreItem[] {
