@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { loadAuthSessionCache, saveAuthSessionCache } from './storage'
+import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, saveAuthSessionCache } from './storage'
 
 export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
 export type AccountProfile = {
@@ -87,7 +87,12 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   const session: AuthSession = { ...received, expires_at: received.expires_at ?? Math.floor(Date.now() / 1000) + (received.expires_in ?? 3600) }
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
+    const owner = await loadAuthDeviceOwner()
+    if (owner && owner.userId !== profile.userId) {
+      throw new Error(`這台裝置的本機資料已綁定帳號「${owner.accountName}」，請使用原帳號或另一台裝置登入。`)
+    }
     await claimPhone(session.access_token)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return profile
   } catch (error) {
