@@ -272,6 +272,7 @@ function normalizeAppData(value: unknown): AppData {
           : []
         return {
           ...project,
+          syncStatus: project.syncStatus ?? 'local',
           zones: zones.map((zone, index) => ({
             ...zone,
             sortOrder: Number.isInteger(zone.sortOrder) && zone.sortOrder >= 0 ? zone.sortOrder : index,
@@ -288,7 +289,7 @@ function normalizeAppData(value: unknown): AppData {
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
-    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks : [],
+    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local' })) : [],
     gpsTrackPoints: Array.isArray(parsed.gpsTrackPoints) ? parsed.gpsTrackPoints : [],
     speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
