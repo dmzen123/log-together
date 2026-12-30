@@ -1,0 +1,53 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { applyLocalDatabaseSchema } from '../src/services/database/migrations.ts'
+
+function makeDatabase({ failOn } = {}) {
+  const statements = []
+  return {
+    statements,
+    async execute(statement) {
+      statements.push(statement)
+      if (failOn && statement.includes(failOn)) throw new Error('simulated SQL failure')
+    },
+    async query(statement) {
+      if (statement.includes('PRAGMA table_info(sync_queue)')) {
+        return { values: [
+          { name: 'last_attempt_at' },
+          { name: 'next_attempt_at' },
+          { name: 'base_payload_json' },
+        ] }
+      }
+      if (statement.includes("name = 'sync_queue'")) {
+        return { values: [{ sql: "CREATE TABLE sync_queue (status TEXT CHECK (status IN ('pending','conflict')))" }] }
+      }
+      if (statement.includes("name = 'project_members'")) {
+        return { values: [{ sql: "CREATE TABLE project_members (membership_role TEXT CHECK (membership_role IN ('creator','admin','member')))" }] }
+      }
+      return { values: [] }
+    },
+  }
+}
+
+test('local schema migration commits only after schema and seed statements finish', async () => {
+  const db = makeDatabase()
+  await applyLocalDatabaseSchema(db, () => '2026-12-30T00:00:00.000Z')
+  assert.equal(db.statements[0], 'PRAGMA foreign_keys = ON')
+  assert.equal(db.statements[1], 'BEGIN IMMEDIATE TRANSACTION')
+  assert.equal(db.statements.at(-1), 'COMMIT')
+  assert.ok(db.statements.some(statement => statement.includes('schema_migrations')))
+  assert.ok(db.statements.some(statement => statement.includes('default-habitat-1')))
+  assert.ok(db.statements.some(statement => statement.includes('default-behavior-1')))
+  assert.equal(db.statements.includes('ROLLBACK'), false)
+})
+
+test('failed schema migration rolls back and never commits', async () => {
+  const db = makeDatabase({ failOn: 'CREATE TABLE IF NOT EXISTS projects' })
+  await assert.rejects(
+    applyLocalDatabaseSchema(db),
+    /simulated SQL failure/,
+  )
+  assert.equal(db.statements.at(-1), 'ROLLBACK')
+  assert.equal(db.statements.includes('COMMIT'), false)
+  assert.equal(db.statements.some(statement => statement.includes('schema_migrations')), false)
+})
