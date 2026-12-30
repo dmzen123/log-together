@@ -257,7 +257,13 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       switch (item.entityType) {
         case 'project': {
           const project = p as unknown as Project
-          await upsert('projects', projectRow(project, userId))
+          const row = projectRow(project, userId)
+          // A new case must be owned by the authenticated uploader. Older
+          // local-first records may still carry the prototype "local-user"
+          // placeholder, which cannot satisfy the database creator RLS check.
+          // Updates retain the original creator identity.
+          if (item.operation === 'create') row.creator_user_id = userId
+          await upsert('projects', row)
           await syncProjectMembers(project, userId)
           break
         }
