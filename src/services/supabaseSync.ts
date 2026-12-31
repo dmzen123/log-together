@@ -376,11 +376,32 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
 }
 
 /** Upload admin-managed species rows to the shared cloud master list. */
-export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]): Promise<SpeciesCatalogEntry[]> {
-  if (!entries.length) return []
+export type SpeciesCatalogUploadSummary = {
+  entries: SpeciesCatalogEntry[]
+  added: number
+  updated: number
+}
+
+/** Upload catalog entries and classify inserts/updates against the authoritative cloud catalog. */
+export async function uploadSpeciesCatalogEntriesWithSummary(entries: SpeciesCatalogEntry[]): Promise<SpeciesCatalogUploadSummary> {
+  if (!entries.length) return { entries: [], added: 0, updated: 0 }
   const userId = await currentAuthenticatedUserId()
   const existingRows = await allRows('/rest/v1/species_catalog?select=*')
-  const existingByName = new Map(existingRows.map(row => [String(row.common_name).trim().toLocaleLowerCase(), row]))
+  const existingByName = new Map<string, JsonRow>()
+  for (const row of existingRows) {
+    const key = String(row.common_name ?? '').trim().toLocaleLowerCase()
+    if (!key) continue
+    if (existingByName.has(key)) throw new Error('雲端物種名錄已有重複中文名「' + String(row.common_name) + '」，為避免覆蓋錯誤資料，請先整理雲端名錄再匯入')
+    existingByName.set(key, row)
+  }
+  const importNames = new Set<string>()
+  for (const entry of entries) {
+    const key = entry.commonName.trim().toLocaleLowerCase()
+    if (!key || importNames.has(key)) throw new Error('匯入資料含有空白或重複的物種中文名，雲端名錄未變更')
+    importNames.add(key)
+  }
+  const added = entries.filter(entry => !existingByName.has(entry.commonName.trim().toLocaleLowerCase())).length
+  const updated = entries.length - added
   const now = new Date().toISOString()
   const payload = entries.map(entry => {
     const existing = existingByName.get(entry.commonName.trim().toLocaleLowerCase())
@@ -399,11 +420,16 @@ export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify(payload),
   })
-  return entries.map(entry => ({
+  const saved = entries.map(entry => ({
     ...entry,
-    id: existingByName.get(entry.commonName.trim().toLocaleLowerCase()) ? String(existingByName.get(entry.commonName.trim().toLocaleLowerCase())?.id) : entry.id,
+    id: String(existingByName.get(entry.commonName.trim().toLocaleLowerCase())?.id ?? entry.id),
     updatedAt: now,
   }))
+  return { entries: saved, added, updated }
+}
+
+export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]): Promise<SpeciesCatalogEntry[]> {
+  return (await uploadSpeciesCatalogEntriesWithSummary(entries)).entries
 }
 
 export type ProjectAttendanceGap = {
