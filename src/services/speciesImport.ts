@@ -80,47 +80,124 @@ function normalizeZipPath(path: string): string {
   return parts.join('/')
 }
 
+const MAX_XLSX_FILE_BYTES = 10 * 1024 * 1024
+const MAX_ZIP_ENTRIES = 2000
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+const MAX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
+const MAX_COMPRESSION_RATIO = 200
+
+function requireZipRange(offset: number, length: number, total: number, label: string): void {
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset > total || length > total - offset) {
+    throw new Error('Excel 壓縮檔' + label + '超出檔案範圍或已損毀')
+  }
+}
+
+async function inflateRawLimited(compressed: Uint8Array, maximum: number): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') throw new Error('此裝置瀏覽器不支援 Excel 解壓縮，請改用較新的 Chrome 或 Edge')
+  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maximum) {
+        await reader.cancel()
+        throw new Error('Excel 解壓縮後的單一檔案過大，已停止匯入')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const output = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) { output.set(chunk, offset); offset += chunk.byteLength }
+  return output
+}
+
 async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Array>> {
   const bytes = new Uint8Array(buffer)
   const view = new DataView(buffer)
+  if (bytes.length < 22 || bytes.length > MAX_XLSX_FILE_BYTES) throw new Error('Excel 檔案大小不正確或超過 10 MB 限制')
   let endOffset = -1
-  for (let offset = Math.max(0, bytes.length - 65_557); offset <= bytes.length - 22; offset += 1) {
-    if (view.getUint32(offset, true) === 0x06054B50) endOffset = offset
+  const searchStart = Math.max(0, bytes.length - 65_557)
+  for (let offset = bytes.length - 22; offset >= searchStart; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054B50) {
+      const commentLength = view.getUint16(offset + 20, true)
+      if (offset + 22 + commentLength === bytes.length) { endOffset = offset; break }
+    }
   }
-  if (endOffset < 0) throw new Error('不是有效的 .xlsx 檔案')
+  if (endOffset < 0) throw new Error('不是有效的 .xlsx 檔案或壓縮檔結尾損毀')
+  const diskNo = view.getUint16(endOffset + 4, true)
+  const directoryDisk = view.getUint16(endOffset + 6, true)
+  const entriesOnDisk = view.getUint16(endOffset + 8, true)
   const entryCount = view.getUint16(endOffset + 10, true)
+  const directorySize = view.getUint32(endOffset + 12, true)
   const directoryOffset = view.getUint32(endOffset + 16, true)
+  if (diskNo !== 0 || directoryDisk !== 0 || entriesOnDisk !== entryCount) throw new Error('不支援分卷或多磁碟 Excel 壓縮檔')
+  if (entryCount === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) throw new Error('不支援 ZIP64 格式，請另存為一般 .xlsx 檔案')
+  if (entryCount < 1 || entryCount > MAX_ZIP_ENTRIES) throw new Error('Excel 壓縮檔內的項目數量不合理')
+  requireZipRange(directoryOffset, directorySize, endOffset, '中央目錄')
   const entries = new Map<string, Uint8Array>()
-  const decoder = new TextDecoder()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
   let cursor = directoryOffset
+  let totalExpanded = 0
   for (let index = 0; index < entryCount; index += 1) {
+    requireZipRange(cursor, 46, directoryOffset + directorySize, '中央目錄項目')
     if (view.getUint32(cursor, true) !== 0x02014B50) throw new Error('Excel 壓縮檔目錄損毀')
+    const flags = view.getUint16(cursor + 8, true)
     const method = view.getUint16(cursor + 10, true)
     const compressedSize = view.getUint32(cursor + 20, true)
+    const uncompressedSize = view.getUint32(cursor + 24, true)
     const nameLength = view.getUint16(cursor + 28, true)
     const extraLength = view.getUint16(cursor + 30, true)
     const commentLength = view.getUint16(cursor + 32, true)
+    const startDisk = view.getUint16(cursor + 34, true)
     const localOffset = view.getUint32(cursor + 42, true)
-    const name = decoder.decode(bytes.slice(cursor + 46, cursor + 46 + nameLength))
-    cursor += 46 + nameLength + extraLength + commentLength
+    const fullLength = 46 + nameLength + extraLength + commentLength
+    requireZipRange(cursor, fullLength, directoryOffset + directorySize, '中央目錄項目')
+    if (flags & 0x0001) throw new Error('不支援加密的 Excel 檔案')
+    if (startDisk !== 0 || compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) throw new Error('不支援 ZIP64 或分卷 Excel 檔案')
+    if (method !== 0 && method !== 8) throw new Error('Excel 使用了目前不支援的壓縮格式')
+    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength))
+    cursor += fullLength
     if (name.endsWith('/')) continue
+    const safePath = normalizeZipPath(name)
+    if (!safePath || safePath.startsWith('../') || safePath.includes('\\\\')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
+    if (entries.has(safePath)) throw new Error('Excel 壓縮檔包含重複檔案項目')
+    if (uncompressedSize > MAX_ENTRY_UNCOMPRESSED_BYTES) throw new Error('Excel 內含單一過大的檔案項目')
+    if (compressedSize === 0 && uncompressedSize > 0) throw new Error('Excel 壓縮檔項目大小資訊不正確')
+    if (compressedSize > 0 && uncompressedSize / compressedSize > MAX_COMPRESSION_RATIO) throw new Error('Excel 檔案壓縮比例異常，為安全起見已停止匯入')
+    totalExpanded += uncompressedSize
+    if (totalExpanded > MAX_TOTAL_UNCOMPRESSED_BYTES) throw new Error('Excel 解壓縮後總容量超過 50 MB 限制')
+    requireZipRange(localOffset, 30, directoryOffset, '工作表標頭')
     if (view.getUint32(localOffset, true) !== 0x04034B50) throw new Error('Excel 工作表資料損毀')
+    const localFlags = view.getUint16(localOffset + 6, true)
+    const localMethod = view.getUint16(localOffset + 8, true)
     const localNameLength = view.getUint16(localOffset + 26, true)
     const localExtraLength = view.getUint16(localOffset + 28, true)
+    if (localFlags !== flags || localMethod !== method) throw new Error('Excel 壓縮檔標頭不一致')
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength
+    requireZipRange(dataOffset, compressedSize, directoryOffset, '壓縮資料')
+    const localName = decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength))
+    if (localName !== name) throw new Error('Excel 壓縮檔項目名稱不一致')
     const compressed = bytes.slice(dataOffset, dataOffset + compressedSize)
-    let content: Uint8Array
-    if (method === 0) content = compressed
-    else if (method === 8) {
-      if (typeof DecompressionStream === 'undefined') throw new Error('此裝置瀏覽器不支援 Excel 解壓縮，請改用較新的 Chrome 或 Edge')
-      const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-      content = new Uint8Array(await new Response(stream).arrayBuffer())
-    } else throw new Error('Excel 使用了目前不支援的壓縮格式')
-    entries.set(normalizeZipPath(name), content)
+    let result: Uint8Array
+    try {
+      result = method === 0 ? compressed : await inflateRawLimited(compressed, Math.min(MAX_ENTRY_UNCOMPRESSED_BYTES, uncompressedSize))
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('超過')) throw error
+      throw new Error('Excel 壓縮檔內容無法解壓縮，檔案可能已損毀')
+    }
+    if (result.byteLength !== uncompressedSize) throw new Error('Excel 壓縮檔解壓縮大小與索引不符')
+    entries.set(safePath, result)
   }
+  if (cursor !== directoryOffset + directorySize) throw new Error('Excel 壓縮檔中央目錄長度不正確')
   return entries
 }
-
 function xmlText(element: Element): string {
   return Array.from(element.getElementsByTagNameNS('*', 't')).map(node => node.textContent ?? '').join('')
 }
