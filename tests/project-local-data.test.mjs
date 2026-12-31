@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countProjectLocalData, getProjectReleaseBlockers, removeProjectSurveyDataLocally } from '../src/services/projectLocalData.ts'
+import { countProjectLocalData, getProjectReleaseBlockers, markProjectDataPresent, removeProjectSurveyDataLocally } from '../src/services/projectLocalData.ts'
 
 const project = (overrides = {}) => ({
   id: 'case-a', name: '案件 A', startDate: '2026-01-01', endDate: '2026-01-02', description: '',
@@ -99,4 +99,12 @@ test('release is blocked by photo and history queues linked to a queued observat
   const queuedHistory = { ...queueItem('observation_history', 'orphan-history', 'conflict'), payload: { recordId: 'expired-record' } }
   const blockers = getProjectReleaseBlockers(project(), data(), [queuedObservationDelete, queuedPhoto, queuedHistory])
   assert.ok(blockers.includes('此案件仍有待同步、失敗或衝突項目'))
+})
+
+
+test('new local case data clears only that case local-release marker', () => {
+  const before = { ...data(), projects: [project({ localDataReleased: true }), project({ id: 'case-b', name: '案件 B', remoteId: 'case-b', localDataReleased: true })] }
+  const after = markProjectDataPresent(before, 'case-a')
+  assert.equal(after.projects.find(item => item.id === 'case-a').localDataReleased, false)
+  assert.equal(after.projects.find(item => item.id === 'case-b').localDataReleased, true)
 })
