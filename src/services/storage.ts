@@ -1235,6 +1235,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
     members: membersByProject.get(asString(row.id)) ?? [],
     creatorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
     memberAccounts: memberAccountsByProject.get(asString(row.id)) ?? [],
+    accessRevoked: asNumber(row.access_revoked, 0) === 1,
     createdAt: asString(row.created_at),
     ...(typeof row.archived_at === 'string' ? { archivedAt: row.archived_at } : {}),
   }))
@@ -1378,8 +1379,8 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
     for (const project of normalized.projects) {
       await nativeRun(
         `INSERT INTO projects
-         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at, access_revoked)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           project.id,
           project.name,
@@ -1391,6 +1392,7 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           project.createdAt || now,
           project.createdAt || now,
           project.archivedAt ?? null,
+          project.accessRevoked ? 1 : 0,
         ],
       )
 
