@@ -77,6 +77,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612300001_account_auth.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612300002_case_membership_rls.sql
           psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612300003_sync_transport.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/202612310007_guard_project_creator_identity.sql
       - name: Test case membership and row-level permissions
         run: psql -v ON_ERROR_STOP=1 -f supabase/tests/202612300002_case_membership_rls.sql
       - name: Test cloud sync and private photo permissions
