@@ -206,6 +206,17 @@ let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
 let nativeDatabaseReady: Promise<void> | null = null
 // Serialize whole-workspace writes so frequent GPS callbacks cannot overlap SQLite transactions.
 let appDataSaveQueue: Promise<void> = Promise.resolve()
+let accountWorkspaceSwitchPending = false
+
+/** Serialize sync-queue mutations with app/GPS writes so workspace switches wait for all local commits. */
+function enqueueAppDataWrite<T>(operation: () => Promise<T>): Promise<T> {
+  if (accountWorkspaceSwitchPending) {
+    return Promise.reject(new Error('帳號資料空間正在切換，請稍後再試'))
+  }
+  const write = appDataSaveQueue.then(operation)
+  appDataSaveQueue = write.then(() => undefined, () => undefined)
+  return write
+}
 // Keep the last committed native snapshot so GPS callbacks can append only new points.
 let lastPersistedNativeSnapshot: AppData | null = null
 let lastPersistedGpsPointsSource: GpsTrackPoint[] | null = null
@@ -1922,7 +1933,7 @@ export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
 }
 
 /** Re-queue interrupted uploads after app restart; remote operations are idempotent. */
-export async function recoverInterruptedSyncQueue(): Promise<number> {
+async function performRecoverInterruptedSyncQueue(): Promise<number> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1949,7 +1960,7 @@ export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]>
     .slice(0, Math.max(1, Math.min(200, limit)))
 }
 
-export async function markSyncQueueItemUploading(id: string): Promise<void> {
+async function performMarkSyncQueueItemUploading(id: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1963,7 +1974,7 @@ export async function markSyncQueueItemUploading(id: string): Promise<void> {
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
+async function performMarkSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date()
   const rows = await listSyncQueue()
@@ -1985,7 +1996,7 @@ export async function markSyncQueueItemFailed(id: string, errorMessage: string):
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
+async function performMarkSyncQueueItemConflicted(id: string, message: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1999,7 +2010,7 @@ export async function markSyncQueueItemConflicted(id: string, message: string): 
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemSynced(id: string): Promise<void> {
+async function performMarkSyncQueueItemSynced(id: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -2013,7 +2024,7 @@ export async function markSyncQueueItemSynced(id: string): Promise<void> {
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function retryFailedSyncQueue(): Promise<number> {
+async function performRetryFailedSyncQueue(): Promise<number> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -2042,7 +2053,7 @@ export async function retryFailedSyncQueue(): Promise<number> {
   return count
 }
 
-export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
+async function performRecordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const item: SyncConflictItem = { ...conflict, id: createId(), createdAt: new Date().toISOString(), status: 'unresolved' }
   if (activeAdapter === 'sqlite') {
@@ -2058,7 +2069,7 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
   } else localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify([...readLocalStorageSyncItems(), stored]))
 }
 
-export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
+async function performResolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
   if (resolution === 'merged' && arguments.length < 3) throw new Error('合併衝突時必須提供合併後的欄位值')
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const conflict = (await listSyncConflicts()).find(item => item.id === id)
@@ -2312,7 +2323,7 @@ export async function restoreActiveAccountWorkspace(): Promise<void> {
   }
 }
 
-export async function setActiveAccountWorkspace(userId: string): Promise<void> {
+async function performSetActiveAccountWorkspace(userId: string): Promise<void> {
   if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
   if (activeWorkspaceUserId === userId) return
   await appDataSaveQueue
@@ -2469,4 +2480,44 @@ export async function saveAuthSessionCache(payload: string | null): Promise<void
 
 export function createId(): string {
   return createSecureId()
+}
+
+/** Queue sync-state writes behind app/GPS persistence before changing accounts. */
+export function recoverInterruptedSyncQueue(): Promise<number> {
+  return enqueueAppDataWrite(performRecoverInterruptedSyncQueue)
+}
+export function markSyncQueueItemUploading(id: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemUploading(id))
+}
+export function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemFailed(id, errorMessage))
+}
+export function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemConflicted(id, message))
+}
+export function markSyncQueueItemSynced(id: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemSynced(id))
+}
+export function retryFailedSyncQueue(): Promise<number> {
+  return enqueueAppDataWrite(performRetryFailedSyncQueue)
+}
+export function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
+  return enqueueAppDataWrite(() => performRecordSyncConflict(conflict))
+}
+export function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
+  return enqueueAppDataWrite(() => performResolveSyncConflict(id, resolution, mergedValue))
+}
+
+/** Block new local writes while draining the previous account's pending writes. */
+export async function setActiveAccountWorkspace(userId: string): Promise<void> {
+  if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
+  if (activeWorkspaceUserId === userId) return
+  if (accountWorkspaceSwitchPending) throw new Error('另一個帳號資料空間切換仍在進行中')
+  accountWorkspaceSwitchPending = true
+  try {
+    await appDataSaveQueue
+    await performSetActiveAccountWorkspace(userId)
+  } finally {
+    accountWorkspaceSwitchPending = false
+  }
 }
