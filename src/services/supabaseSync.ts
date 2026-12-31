@@ -13,6 +13,7 @@ import {
   type ObservationPhoto,
   type RecordHistory,
   type SpeciesCatalogEntry,
+  type AppData,
 } from './storage'
 import { mergeThreeWay } from './sync'
 import type { SyncQueueItem } from './storage'
@@ -464,6 +465,125 @@ async function downloadTrackPoints(trackId: string): Promise<number> {
   }
   return pointCount
 }
+export type RemoteProjectData = {
+  project: Project
+  records: SurveyRecord[]
+  photos: ObservationPhoto[]
+  recordHistory: RecordHistory[]
+}
+
+/** Fetch one case and its dependent data only; unrelated cases and global data stay untouched. */
+export async function downloadSupabaseProject(projectId: string): Promise<RemoteProjectData> {
+  if (!projectId.trim()) throw new Error('案件識別碼不可空白')
+  const encodedId = encodeURIComponent(projectId)
+  const [projectRows, zoneRows, observationRows, memberRows] = await Promise.all([
+    allRows('/rest/v1/projects?id=eq.' + encodedId + '&select=*'),
+    allRows('/rest/v1/zones?project_id=eq.' + encodedId + '&select=*&order=sort_order.asc,id.asc'),
+    allRows('/rest/v1/observations?project_id=eq.' + encodedId + '&select=*&order=observed_at.asc,id.asc'),
+    allRows('/rest/v1/project_members?project_id=eq.' + encodedId + '&removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=user_id.asc'),
+  ])
+  if (projectRows.length !== 1) throw new Error('雲端找不到此案件，或目前帳號沒有案件存取權')
+  const observationIds = observationRows.map(row => String(row.id))
+  const inFilter = observationIds.length ? '&observation_id=in.' + encodeURIComponent('(' + observationIds.join(',') + ')') : ''
+  const [photoRows, historyRows] = observationIds.length ? await Promise.all([
+    allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc' + inFilter),
+    allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc' + inFilter),
+  ]) : [[], []]
+  const p = projectRows[0]
+  const project: Project = {
+    id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
+    description: String(p.description ?? ''), status: p.status as Project['status'],
+    zones: zoneRows.map(z => ({ id: String(z.id), name: String(z.name), sortOrder: Number(z.sort_order ?? 0), remoteId: String(z.id), syncStatus: 'synced' })),
+    memberAccounts: memberRows.map(member => ({ userId: String(member.user_id), nickname: String(obj(member.user_profiles).nickname ?? ''), role: String(member.membership_role) as 'owner' | 'admin' | 'member' })),
+    members: memberRows.map(member => String(obj(member.user_profiles).nickname ?? '')).filter(Boolean),
+    creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
+    createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
+  }
+  const records: SurveyRecord[] = observationRows.map(o => ({
+    id: String(o.id), projectId: String(o.project_id), zoneId: String(o.zone_id),
+    authorUserId: String(o.creator_user_id), authorNicknameSnapshot: String(o.creator_nickname_snapshot ?? ''),
+    remoteId: String(o.id), syncStatus: 'synced', species: String(o.species_name_snapshot), count: Number(o.count_value ?? 1),
+    latitude: o.latitude === null ? null : Number(o.latitude), longitude: o.longitude === null ? null : Number(o.longitude),
+    gpsAccuracyM: o.gps_accuracy_m === null ? null : Number(o.gps_accuracy_m), altitudeM: o.altitude_m === null ? null : Number(o.altitude_m),
+    altitudeRange: String(o.altitude_range ?? ''), direction: String(o.direction ?? ''), ...fromObservedAt(o.observed_at),
+    habitat: String(o.habitat_value ?? ''), behavior: String(o.behavior_value ?? ''), notes: String(o.notes ?? ''),
+    createdAt: String(o.created_at), updatedAt: String(o.updated_at), deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
+  }))
+  const photos: ObservationPhoto[] = []
+  for (let index = 0; index < photoRows.length; index += 5) {
+    photos.push(...await Promise.all(photoRows.slice(index, index + 5).map(downloadPhoto)))
+  }
+  const recordHistory: RecordHistory[] = historyRows.map(row => ({
+    id: String(row.id), recordId: String(row.observation_id), changedAt: String(row.changed_at),
+    before: obj(row.before_json) as unknown as RecordHistory['before'],
+    after: obj(row.after_json) as unknown as RecordHistory['after'],
+  }))
+  return { project, records, photos, recordHistory }
+}
+
+export type ProjectBackupVerification = {
+  safe: boolean
+  reasons: string[]
+  localRecords: number
+  localPhotos: number
+  localHistory: number
+}
+
+/** Verify every locally retained case row has a cloud copy before allowing local release. */
+export async function verifyProjectCloudBackup(
+  project: Project,
+  data: AppData,
+  queue: SyncQueueItem[],
+): Promise<ProjectBackupVerification> {
+  const records = data.records.filter(record => record.projectId === project.id)
+  const recordIds = new Set(records.map(record => record.id))
+  const photos = data.photos.filter(photo => recordIds.has(photo.observationId))
+  const photoIds = new Set(photos.map(photo => photo.id))
+  const history = data.recordHistory.filter(item => recordIds.has(item.recordId))
+  const historyIds = new Set(history.map(item => item.id))
+  const zones = project.zones
+  const reasons: string[] = []
+  if (!project.remoteId || project.remoteId !== project.id || project.syncStatus !== 'synced') reasons.push('案件本身尚未確認同步完成')
+  if (project.status !== '已完成') reasons.push('只有已完成案件可以釋放本機資料')
+  const zoneIds = new Set(zones.map(zone => zone.id))
+  const hasPending = queue.some(item => {
+    if (item.status === 'synced') return false
+    if (item.entityType === 'project') return item.entityId === project.id
+    if (item.entityType === 'zone') return zoneIds.has(item.entityId)
+    if (item.entityType === 'observation') return recordIds.has(item.entityId)
+    if (item.entityType === 'photo') return photoIds.has(item.entityId)
+    if (item.entityType === 'observation_history') return historyIds.has(item.entityId)
+    return false
+  })
+  if (hasPending) reasons.push('此案件仍有待同步、失敗或衝突項目')
+  if (reasons.length) return { safe: false, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
+
+  const encodedId = encodeURIComponent(project.id)
+  const [projectRows, cloudZones, cloudRecords] = await Promise.all([
+    rows('/rest/v1/projects?id=eq.' + encodedId + '&select=id'),
+    allRows('/rest/v1/zones?project_id=eq.' + encodedId + '&select=id'),
+    allRows('/rest/v1/observations?project_id=eq.' + encodedId + '&select=id'),
+  ])
+  if (projectRows.length !== 1) reasons.push('雲端無法確認案件仍存在或目前帳號已無存取權')
+  const cloudZoneIds = new Set(cloudZones.map(row => String(row.id)))
+  if (zones.some(zone => !cloudZoneIds.has(zone.id))) reasons.push('部分分區尚未完整保存到雲端')
+  const cloudRecordIds = new Set(cloudRecords.map(row => String(row.id)))
+  if (records.some(record => !cloudRecordIds.has(record.id))) reasons.push('部分調查紀錄尚未完整保存到雲端')
+  if (records.length) {
+    const ids = [...recordIds]
+    const filter = encodeURIComponent('(' + ids.join(',') + ')')
+    const [cloudPhotos, cloudHistory] = await Promise.all([
+      photoIds.size ? allRows('/rest/v1/observation_photos?select=id&observation_id=in.' + filter) : Promise.resolve([]),
+      historyIds.size ? allRows('/rest/v1/observation_history?select=id&observation_id=in.' + filter) : Promise.resolve([]),
+    ])
+    const cloudPhotoIds = new Set(cloudPhotos.map(row => String(row.id)))
+    const cloudHistoryIds = new Set(cloudHistory.map(row => String(row.id)))
+    if (photos.some(photo => !cloudPhotoIds.has(photo.id))) reasons.push('部分照片資料尚未確認保存到雲端')
+    if (history.some(item => !cloudHistoryIds.has(item.id))) reasons.push('部分紀錄修改歷史尚未保存到雲端')
+  }
+  return { safe: reasons.length === 0, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
+}
+
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, historyRows, memberRows, speciesRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
