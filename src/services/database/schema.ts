@@ -14,7 +14,7 @@
  */
 
 export const LOCAL_DATABASE_NAME = 'log_together'
-export const LOCAL_DATABASE_VERSION = 5
+export const LOCAL_DATABASE_VERSION = 6
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS app_state (
@@ -188,6 +188,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
       CHECK (status IN ('recording', 'paused', 'completed', 'deleted')),
     local_file_uri TEXT,
     remote_object_key TEXT,
+    local_points_released INTEGER NOT NULL DEFAULT 0 CHECK (local_points_released IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT
