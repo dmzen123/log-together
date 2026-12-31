@@ -79,8 +79,6 @@ function normalizeZipPath(path: string): string {
   }
   return parts.join('/')
 }
-  return parts.join('/')
-}
 
 async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Array>> {
   const bytes = new Uint8Array(buffer)
