@@ -3,6 +3,7 @@ import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { createSecureId } from './secureId'
+import { resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -2312,15 +2313,8 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
     } catch { /* preserve malformed legacy data; do not overwrite it */ }
   }
 
-  const useLegacyWorkspace = !legacyOwner || legacyOwner.userId === userId
-  let nativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
-  let browserDatabaseName = LEGACY_BROWSER_DATABASE_NAME
-  if (!useLegacyWorkspace) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(userId))
-    const suffix = Array.from(new Uint8Array(digest).slice(0, 16), value => value.toString(16).padStart(2, '0')).join('')
-    nativeDatabaseName = `log_together_u_${suffix}`
-    browserDatabaseName = `log-together-local-u-${suffix}`
-  }
+  const { nativeDatabaseName, browserDatabaseName } =
+    await resolveAccountWorkspaceDatabaseNames(userId, legacyOwner?.userId ?? null)
   // Never carry write baselines or pending GPS errors across account boundaries.
   lastPersistedNativeSnapshot = null
   lastPersistedGpsPointsSource = null
