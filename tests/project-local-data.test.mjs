@@ -84,3 +84,19 @@ test('release refuses a case with no locally retained survey data', () => {
   const blockers = getProjectReleaseBlockers(project(), emptyCaseData, [])
   assert.ok(blockers.includes('此案件目前沒有可釋放的本機歷史資料'))
 })
+
+
+test('release is blocked by queued zone and observation deletions absent from local rows', () => {
+  const queuedZoneDelete = { ...queueItem('zone', 'already-removed-zone', 'pending'), payload: { projectId: 'case-a' } }
+  const queuedObservationDelete = { ...queueItem('observation', 'expired-record', 'pending'), payload: { projectId: 'case-a' } }
+  const blockers = getProjectReleaseBlockers(project(), data(), [queuedZoneDelete, queuedObservationDelete])
+  assert.ok(blockers.includes('此案件仍有待同步、失敗或衝突項目'))
+})
+
+test('release is blocked by photo and history queues linked to a queued observation deletion', () => {
+  const queuedObservationDelete = { ...queueItem('observation', 'expired-record', 'failed'), payload: { projectId: 'case-a' } }
+  const queuedPhoto = { ...queueItem('photo', 'orphan-photo', 'pending'), payload: { observationId: 'expired-record' } }
+  const queuedHistory = { ...queueItem('observation_history', 'orphan-history', 'conflict'), payload: { recordId: 'expired-record' } }
+  const blockers = getProjectReleaseBlockers(project(), data(), [queuedObservationDelete, queuedPhoto, queuedHistory])
+  assert.ok(blockers.includes('此案件仍有待同步、失敗或衝突項目'))
+})
