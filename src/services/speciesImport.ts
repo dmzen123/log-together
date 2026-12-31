@@ -86,6 +86,12 @@ const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
 const MAX_COMPRESSION_RATIO = 200
 
+export function validateXlsxFileSize(size: number): void {
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_XLSX_FILE_BYTES) {
+    throw new Error('Excel 檔案大小不正確或超過 10 MB 限制')
+  }
+}
+
 function requireZipRange(offset: number, length: number, total: number, label: string): void {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset > total || length > total - offset) {
     throw new Error('Excel 壓縮檔' + label + '超出檔案範圍或已損毀')
@@ -165,8 +171,9 @@ async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Arr
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength))
     cursor += fullLength
     if (name.endsWith('/')) continue
+    if (name.startsWith('/') || name.includes('\\\\') || name.split('/').some(part => part === '..')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
     const safePath = normalizeZipPath(name)
-    if (!safePath || safePath.startsWith('../') || safePath.includes('\\\\')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
+    if (!safePath || safePath.startsWith('../')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
     if (entries.has(safePath)) throw new Error('Excel 壓縮檔包含重複檔案項目')
     if (uncompressedSize > MAX_ENTRY_UNCOMPRESSED_BYTES) throw new Error('Excel 內含單一過大的檔案項目')
     if (compressedSize === 0 && uncompressedSize > 0) throw new Error('Excel 壓縮檔項目大小資訊不正確')
@@ -211,6 +218,7 @@ function columnIndex(reference: string): number {
 /** Read the first worksheet of a standard .xlsx workbook without uploading the file anywhere. */
 export async function readFirstXlsxSheet(file: File): Promise<string[][]> {
   if (!file.name.toLocaleLowerCase().endsWith('.xlsx')) throw new Error('請選擇 .xlsx 格式的 Excel 檔案')
+  validateXlsxFileSize(file.size)
   const entries = await readZipEntries(await file.arrayBuffer())
   const decoder = new TextDecoder()
   const workbookBytes = entries.get('xl/workbook.xml')
