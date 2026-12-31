@@ -270,6 +270,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     try {
       const result = await runManualSync(createSupabaseSyncTransport(profile.userId), { batchSize: 25 })
       await refreshSyncStatus()
+      if (page === 'projects') await refreshAttendanceGaps()
       setNotice(`同步批次完成：上傳 ${result.uploaded} 筆、衝突 ${result.conflicted} 筆、失敗 ${result.failed} 筆。${result.attempted === 0 ? '目前沒有到期的待同步項目。' : ''}`)
       if (result.failed === 0) syncAutoResumeRef.current = false
     } catch (error) {
@@ -347,6 +348,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const downloadedPointCounts = await loadGpsTrackPointCounts()
       gpsPointCountsRef.current = downloadedPointCounts
       setGpsPointCounts(downloadedPointCounts)
+      if (page === 'projects') await refreshAttendanceGaps()
       setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。`)
       downloadResumeRef.current = false
       await refreshSyncStatus()
