@@ -65,7 +65,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = public
-as $
+as $function$
 declare
   v_user_id uuid := auth.uid();
   v_existing_device text;
@@ -97,10 +97,14 @@ begin
   where user_id = v_user_id and device_id = p_device_id;
   return true;
 end;
-$;
+$function$;
 revoke all on function public.claim_mobile_session(text) from public;
 grant execute on function public.claim_mobile_session(text) to authenticated;
 
+-- Remove both the intended policy names and legacy owner-only policy names.
+-- PostgreSQL combines permissive policies with OR, so leaving a legacy policy
+-- would bypass the tightened membership and writable-project checks.
+drop policy if exists gps_tracks_owner_read on public.gps_tracks;
 drop policy if exists gps_tracks_member_read on public.gps_tracks;
 create policy gps_tracks_member_read on public.gps_tracks for select to authenticated
 using (public.is_approved_account() and (
@@ -115,6 +119,7 @@ using (public.is_approved_account() and creator_user_id = auth.uid()
 with check (public.is_approved_account() and creator_user_id = auth.uid()
   and (project_id is null or (public.is_project_member(project_id) and public.is_project_writable(project_id))));
 
+drop policy if exists gps_points_owner_read on public.gps_track_points;
 drop policy if exists gps_points_member_read on public.gps_track_points;
 create policy gps_points_member_read on public.gps_track_points for select to authenticated
 using (public.is_approved_account() and exists (
@@ -123,6 +128,7 @@ using (public.is_approved_account() and exists (
       or (t.project_id is not null and public.is_project_member(t.project_id)))
 ));
 
+drop policy if exists gps_points_owner_write on public.gps_track_points;
 drop policy if exists gps_points_admin_write on public.gps_track_points;
 create policy gps_points_admin_write on public.gps_track_points for all to authenticated
 using (public.is_approved_account() and exists (
