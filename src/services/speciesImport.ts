@@ -23,7 +23,7 @@ const HEADER_ALIASES: Record<keyof SpeciesImportRow, string[]> = {
 }
 
 function normalizeHeader(value: string): string {
-  return value.trim().toLocaleLowerCase().replace(/\\s/g, '').replaceAll('_', '').replaceAll('（', '').replaceAll('）', '').replaceAll('(', '').replaceAll(')', '').replaceAll('：', '').replaceAll(':', '').replaceAll('／', '').replaceAll('/', '').replaceAll('-', '')
+  return value.trim().toLocaleLowerCase().replaceAll(' ', '').replaceAll('_', '').replaceAll('（', '').replaceAll('）', '').replaceAll('(', '').replaceAll(')', '').replaceAll('：', '').replaceAll(':', '').replaceAll('／', '').replaceAll('/', '').replaceAll('-', '')
 }
 
 /** Convert worksheet rows into validated species records using Chinese or English column headings. */
@@ -70,8 +70,8 @@ function parseXml(source: string, label: string): XMLDocument {
 }
 
 function normalizeZipPath(path: string): string {
-  const parts: string[] = []
-  for (const part of path.replace(/^\\//, '').split('/')) {
+  const cleanPath = path.startsWith('/') ? path.slice(1) : path
+  for (const part of cleanPath.split('/')) {
     if (!part || part === '.') continue
     if (part === '..') parts.pop()
     else parts.push(part)
