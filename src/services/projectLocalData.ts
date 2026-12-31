@@ -36,19 +36,20 @@ export function getProjectReleaseBlockers(project: Project, data: AppData, queue
   const photoIds = new Set(data.photos.filter(photo => recordIds.has(photo.observationId)).map(photo => photo.id))
   const historyIds = new Set(data.recordHistory.filter(item => recordIds.has(item.recordId)).map(item => item.id))
   const zoneIds = new Set(project.zones.map(zone => zone.id))
+  const queuedObservationIds = new Set(queue.filter(item => {
+    if (item.status === 'synced' || item.entityType !== 'observation') return false
+    const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
+    return payload.projectId === project.id
+  }).map(item => item.entityId))
+  const belongsToProject = (recordId: unknown) => typeof recordId === 'string' && (recordIds.has(recordId) || queuedObservationIds.has(recordId))
   const hasPending = queue.some(item => {
     if (item.status === 'synced') return false
+    const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
     if (item.entityType === 'project') return item.entityId === project.id
-    if (item.entityType === 'zone') return zoneIds.has(item.entityId)
-    if (item.entityType === 'observation') return recordIds.has(item.entityId)
-    if (item.entityType === 'photo') {
-      const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
-      return photoIds.has(item.entityId) || (typeof payload.observationId === 'string' && recordIds.has(payload.observationId))
-    }
-    if (item.entityType === 'observation_history') {
-      const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
-      return historyIds.has(item.entityId) || (typeof payload.recordId === 'string' && recordIds.has(payload.recordId))
-    }
+    if (item.entityType === 'zone') return zoneIds.has(item.entityId) || payload.projectId === project.id
+    if (item.entityType === 'observation') return recordIds.has(item.entityId) || payload.projectId === project.id
+    if (item.entityType === 'photo') return photoIds.has(item.entityId) || belongsToProject(payload.observationId)
+    if (item.entityType === 'observation_history') return historyIds.has(item.entityId) || belongsToProject(payload.recordId)
     return false
   })
   if (hasPending) blockers.push('此案件仍有待同步、失敗或衝突項目')
