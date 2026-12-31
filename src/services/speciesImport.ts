@@ -23,7 +23,7 @@ const HEADER_ALIASES: Record<keyof SpeciesImportRow, string[]> = {
 }
 
 function normalizeHeader(value: string): string {
-  return value.trim().toLocaleLowerCase().replace(/[\\s_（）()：:／/\\-]/g, '')
+  return value.trim().toLocaleLowerCase().replace(/\\s/g, '').replaceAll('_', '').replaceAll('（', '').replaceAll('）', '').replaceAll('(', '').replaceAll(')', '').replaceAll('：', '').replaceAll(':', '').replaceAll('／', '').replaceAll('/', '').replaceAll('-', '')
 }
 
 /** Convert worksheet rows into validated species records using Chinese or English column headings. */
