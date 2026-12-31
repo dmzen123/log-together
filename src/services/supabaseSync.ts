@@ -16,7 +16,7 @@ import {
   type SpeciesCatalogEntry,
   type AppData,
 } from './storage'
-import { mergeThreeWay } from './sync'
+import { mergeThreeWay, requireRemoteRowForUpdate } from './merge'
 import { getProjectReleaseBlockers } from './projectLocalData'
 import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
@@ -200,13 +200,13 @@ async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): P
   }
   const table = item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'observation' ? 'observations' : 'gps_tracks'
   const remoteRows = await rows('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(item.entityId) + '&select=*&limit=1')
-  if (!remoteRows.length) throw new Error('雲端資料已不存在或目前帳號已失去存取權；為避免重新建立已刪除資料或覆蓋權限變更，已停止這筆更新。請重新下載案件確認。')
+  const remoteRow = requireRemoteRowForUpdate(remoteRows)
   const base = canonical(item.entityType, obj(item.basePayload))
   const local = canonical(item.entityType, localPayload)
-  const remote = canonical(item.entityType, remoteRows[0], true)
+  const remote = canonical(item.entityType, remoteRow, true)
   const result = mergeThreeWay(base, local, remote, {
     localUpdatedAt: String(localPayload.updatedAt ?? ''),
-    remoteUpdatedAt: String(remoteRows[0].updated_at ?? ''),
+    remoteUpdatedAt: String(remoteRow.updated_at ?? ''),
   })
   return { payload: mergedPayload(localPayload, result.merged), conflicts: result.conflicts }
 }
