@@ -8,7 +8,7 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, verifyProjectCloudBackup, uploadSpeciesCatalogEntries, fetchProjectAttendanceGaps } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, fetchProjectAttendanceGaps } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
@@ -254,6 +254,87 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     if (page !== 'projects' || !profile || offline) return
     void refreshAttendanceGaps()
   }, [page, profile?.userId, offline])
+
+  const downloadGpsTrackPoints = async (track: GpsTrack) => {
+    if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法下載 GPS 軌跡'); return }
+    if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
+    setStorageBusyProjectId(track.id)
+    downloadRunningRef.current = true
+    setSyncDownloadRunning(true)
+    try {
+      await saveAppData(data, { preserveGpsPoints: true })
+      const latestQueue = await listSyncQueue()
+      if (latestQueue.some(item => item.entityType === 'gps_track' && item.entityId === track.id && item.status !== 'synced')) {
+        throw new Error('這條軌跡仍有待同步或衝突項目，請先完成同步再下載')
+      }
+      const remote = await downloadSupabaseTrack(track.remoteId ?? track.id)
+      const nextData: AppData = {
+        ...data,
+        gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...remote.track, localPointsReleased: false } : item),
+      }
+      await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
+      skipNextSyncQueueSaveRef.current = true
+      setData(nextData)
+      const counts = await loadGpsTrackPointCounts()
+      gpsPointCountsRef.current = counts
+      setGpsPointCounts(counts)
+      gpsPointsByTrack.current.delete(track.id)
+      gpsRecentPointsByTrack.current.delete(track.id)
+      gpsSampleStrideByTrack.current.delete(track.id)
+      gpsBoundsByTrack.current.delete(track.id)
+      lastGpsPointByTrack.current.delete(track.id)
+      setGpsPointRevision(value => value + 1)
+      setSelectedTrackId(track.id)
+      setNotice(`已從雲端下載「${remote.track.name}」的 ${remote.pointCount.toLocaleString('zh-TW')} 個 GPS 座標。`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '下載 GPS 軌跡失敗；雲端原始資料仍保留')
+    } finally { downloadRunningRef.current = false; setSyncDownloadRunning(false); setStorageBusyProjectId('') }
+  }
+
+  const releaseGpsTrackPoints = async (track: GpsTrack) => {
+    if (!profile || offline) { setNotice('釋放 GPS 座標前必須連線確認雲端備份'); return }
+    if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
+    if (track.status !== 'completed' || track.localPointsReleased) { setNotice('只有尚未釋放、且已完成的 GPS 軌跡可以釋放座標'); return }
+    setStorageBusyProjectId(track.id)
+    downloadRunningRef.current = true
+    setSyncDownloadRunning(true)
+    try {
+      await waitForGpsStorageIdle()
+      await saveAppData(data, { preserveGpsPoints: true })
+      const latestQueue = await listSyncQueue()
+      const verification = await verifyGpsTrackCloudBackup(track, latestQueue)
+      if (!verification.safe) { setNotice('目前不能釋放 GPS 座標：' + verification.reasons.join('；')); return }
+      const confirmed = window.confirm(`已確認這條軌跡的本機座標都已保存到雲端。\n\n軌跡：${track.name}\nGPS 座標：${verification.localPoints.toLocaleString('zh-TW')} 個\n\n釋放後只會刪除這台裝置的座標快取，不會刪除雲端軌跡。日後可重新下載、查看地圖或匯出 GPX／KML。\n\n確定釋放本機座標嗎？`)
+      if (!confirmed) return
+      const finalQueue = await listSyncQueue()
+      const finalVerification = await verifyGpsTrackCloudBackup(track, finalQueue)
+      if (!finalVerification.safe || finalVerification.localPoints !== verification.localPoints) {
+        setNotice('GPS 座標在確認期間有變動，為保護資料，本次沒有釋放。請重新檢查後再試。')
+        return
+      }
+      await deleteGpsTrackPointsForTrack(track.id)
+      const nextData: AppData = {
+        ...data,
+        gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...item, localPointsReleased: true } : item),
+      }
+      await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
+      skipNextSyncQueueSaveRef.current = true
+      setData(nextData)
+      const counts = await loadGpsTrackPointCounts()
+      gpsPointCountsRef.current = counts
+      setGpsPointCounts(counts)
+      gpsPointsByTrack.current.delete(track.id)
+      gpsRecentPointsByTrack.current.delete(track.id)
+      gpsSampleStrideByTrack.current.delete(track.id)
+      gpsBoundsByTrack.current.delete(track.id)
+      lastGpsPointByTrack.current.delete(track.id)
+      setGpsPointRevision(value => value + 1)
+      if (selectedTrackId === track.id) setSelectedTrackId('')
+      setNotice(`已釋放「${track.name}」的本機 GPS 座標；雲端完整軌跡仍保留。`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '釋放 GPS 座標失敗；雲端原始資料仍保留')
+    } finally { downloadRunningRef.current = false; setSyncDownloadRunning(false); setStorageBusyProjectId('') }
+  }
 
   const retryFailedSync = async () => {
     try {
