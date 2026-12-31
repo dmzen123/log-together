@@ -59,6 +59,7 @@ test('upgrades existing projects table with access revocation without deleting c
   await applyLocalDatabaseSchema(db)
   assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0')))
   assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE projects ADD COLUMN local_data_released INTEGER NOT NULL DEFAULT 0')))
+  assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE gps_tracks ADD COLUMN local_points_released INTEGER NOT NULL DEFAULT 0')))
   assert.equal(db.statements.some(statement => statement.includes('DROP TABLE projects')), false)
   assert.equal(db.statements.at(-1), 'COMMIT')
 })
