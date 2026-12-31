@@ -20,6 +20,8 @@ export type Project = {
   members: string[]
   creatorUserId?: string
   memberAccounts?: ProjectMemberIdentity[]
+  /** Set when a previously synced case is no longer visible to this account in cloud RLS. */
+  accessRevoked?: boolean
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   createdAt: string
