@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyLocalDatabaseSchema } from '../src/services/database/migrations.ts'
 
-function makeDatabase({ failOn } = {}) {
+function makeDatabase({ failOn, projectColumns = [{ name: 'access_revoked' }] } = {}) {
   const statements = []
   return {
     statements,
@@ -11,6 +11,7 @@ function makeDatabase({ failOn } = {}) {
       if (failOn && statement.includes(failOn)) throw new Error('simulated SQL failure')
     },
     async query(statement) {
+      if (statement.includes('PRAGMA table_info(projects)')) return { values: projectColumns }
       if (statement.includes('PRAGMA table_info(sync_queue)')) {
         return { values: [
           { name: 'last_attempt_at' },
@@ -50,4 +51,13 @@ test('failed schema migration rolls back and never commits', async () => {
   assert.equal(db.statements.at(-1), 'ROLLBACK')
   assert.equal(db.statements.includes('COMMIT'), false)
   assert.equal(db.statements.some(statement => statement.includes('INSERT OR REPLACE INTO schema_migrations')), false)
+})
+
+
+test('upgrades existing projects table with access revocation without deleting case data', async () => {
+  const db = makeDatabase({ projectColumns: [{ name: 'id' }, { name: 'archived_at' }] })
+  await applyLocalDatabaseSchema(db)
+  assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0')))
+  assert.equal(db.statements.some(statement => statement.includes('DROP TABLE projects')), false)
+  assert.equal(db.statements.at(-1), 'COMMIT')
 })
