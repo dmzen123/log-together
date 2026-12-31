@@ -207,6 +207,11 @@ async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Arr
   if (cursor !== directoryOffset + directorySize) throw new Error('Excel 壓縮檔中央目錄長度不正確')
   return entries
 }
+/** Validate ZIP structure and expansion limits without interpreting workbook XML. */
+export async function validateXlsxArchive(buffer: ArrayBuffer): Promise<void> {
+  await readZipEntries(buffer)
+}
+
 function xmlText(element: Element): string {
   return Array.from(element.getElementsByTagNameNS('*', 't')).map(node => node.textContent ?? '').join('')
 }
