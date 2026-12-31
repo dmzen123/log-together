@@ -19,6 +19,14 @@ values ('21000000-0000-4000-8000-000000000001', 'Disabled access test', '2026-12
 select public.add_project_member('21000000-0000-4000-8000-000000000001', 'admin_disabled_test', 'admin');
 select public.add_project_member('21000000-0000-4000-8000-000000000001', 'member_disabled_test', 'member');
 
+-- Seed personal GPS and attendance rows while the admin account is approved.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '11000000-0000-4000-8000-000000000002', true);
+insert into public.gps_tracks(id, creator_user_id, name, started_at, status, created_at, updated_at)
+values ('31000000-0000-4000-8000-000000000001', '11000000-0000-4000-8000-000000000002', 'Admin track', now(), 'completed', now(), now());
+insert into public.attendance_events(id, user_id, event_type, recorded_at)
+values ('32000000-0000-4000-8000-000000000001', '11000000-0000-4000-8000-000000000002', 'clock_in', now());
+
 reset role;
 select set_config('request.jwt.claim.sub', '', true);
 update public.user_profiles set approval_status = 'disabled'
@@ -36,6 +44,12 @@ begin
   end if;
   if (select count(*) from public.projects) <> 0 then
     raise exception 'Disabled case admin can still read project data';
+  end if;
+  if (select count(*) from public.gps_tracks) <> 0 then
+    raise exception 'Disabled account can still read personal GPS tracks';
+  end if;
+  if (select count(*) from public.attendance_events) <> 0 then
+    raise exception 'Disabled account can still read personal attendance data';
   end if;
 end
 $$;
