@@ -200,7 +200,7 @@ async function mergeAgainstRemote(item: SyncQueueItem, localPayload: JsonRow): P
   }
   const table = item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'observation' ? 'observations' : 'gps_tracks'
   const remoteRows = await rows('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(item.entityId) + '&select=*&limit=1')
-  if (!remoteRows.length) return { payload: localPayload, conflicts: [] }
+  if (!remoteRows.length) throw new Error('雲端資料已不存在或目前帳號已失去存取權；為避免重新建立已刪除資料或覆蓋權限變更，已停止這筆更新。請重新下載案件確認。')
   const base = canonical(item.entityType, obj(item.basePayload))
   const local = canonical(item.entityType, localPayload)
   const remote = canonical(item.entityType, remoteRows[0], true)
