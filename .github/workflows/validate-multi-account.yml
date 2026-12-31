@@ -1,0 +1,30 @@
+name: Validate LOG TOGETHER
+
+on:
+  pull_request:
+    branches:
+      - phase-4/local-first-architecture
+  push:
+    branches:
+      - phase-4/multi-account-local-isolation
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build application
+        run: npm run build
+      - name: Run unit tests
+        run: npm run test:unit
