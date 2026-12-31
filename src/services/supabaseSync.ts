@@ -393,6 +393,24 @@ export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]
   }))
 }
 
+export type ProjectAttendanceGap = {
+  project_id: string
+  project_name: string
+  start_date: string
+  end_date: string
+  member_user_id: string
+  member_nickname: string
+}
+
+/** Returns only missing-attendance warnings for cases the current account manages. */
+export async function fetchProjectAttendanceGaps(): Promise<ProjectAttendanceGap[]> {
+  const response = await api('/rest/v1/rpc/list_project_attendance_gaps', {
+    method: 'POST',
+    body: '{}',
+  })
+  return await response.json() as ProjectAttendanceGap[]
+}
+
 export type RemoteWorkspace = {
   projects: Project[]
   records: SurveyRecord[]
