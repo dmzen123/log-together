@@ -74,7 +74,7 @@ $$;
 
 -- Storage object mutations must follow the same ownership, membership, and
 -- active-case gate as observation-photo metadata mutations.
-do $
+do $$
 declare
   update_using text;
   update_check text;
@@ -101,6 +101,53 @@ begin
     raise exception 'Photo object delete policy is missing membership or active-case checks';
   end if;
 end
-$;
+$$;
 
+-- GPS tracks tied to a case must not remain visible to a removed member,
+-- and all writes must stop when the case is completed or membership is revoked.
+do $
+declare
+  track_read text;
+  track_using text;
+  track_check text;
+  point_read text;
+  point_using text;
+  point_check text;
+  progress_using text;
+  progress_check text;
+begin
+  select qual into track_read from pg_policies
+    where schemaname='public' and tablename='gps_tracks' and policyname='gps_tracks_member_read';
+  select qual, with_check into track_using, track_check from pg_policies
+    where schemaname='public' and tablename='gps_tracks' and policyname='gps_tracks_owner_write';
+  select qual into point_read from pg_policies
+    where schemaname='public' and tablename='gps_track_points' and policyname='gps_points_member_read';
+  select qual, with_check into point_using, point_check from pg_policies
+    where schemaname='public' and tablename='gps_track_points' and policyname='gps_points_admin_write';
+  select qual, with_check into progress_using, progress_check from pg_policies
+    where schemaname='public' and tablename='gps_track_sync_progress' and policyname='gps_progress_owner';
+
+  if track_read is null or track_read not like '%is_project_member%' or track_read not like '%project_id IS NULL%' then
+    raise exception 'Case-linked GPS tracks are not gated by active membership';
+  end if;
+  if track_using is null or track_check is null
+     or track_using not like '%is_project_writable%' or track_check not like '%is_project_writable%'
+     or track_using not like '%is_project_member%' or track_check not like '%is_project_member%' then
+    raise exception 'GPS track writes are missing membership or active-case checks';
+  end if;
+  if point_read is null or point_read not like '%is_project_member%' or point_read not like '%project_id IS NULL%' then
+    raise exception 'GPS point reads are not gated by active membership';
+  end if;
+  if point_using is null or point_check is null
+     or point_using not like '%is_project_writable%' or point_check not like '%is_project_writable%'
+     or point_using not like '%is_project_member%' or point_check not like '%is_project_member%' then
+    raise exception 'GPS point writes are missing membership or active-case checks';
+  end if;
+  if progress_using is null or progress_check is null
+     or progress_using not like '%is_project_writable%' or progress_check not like '%is_project_writable%'
+     or progress_using not like '%is_project_member%' or progress_check not like '%is_project_member%' then
+    raise exception 'GPS sync progress writes are missing membership or active-case checks';
+  end if;
+end
+$;
 rollback;
