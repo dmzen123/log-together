@@ -12,6 +12,15 @@ select set_config('request.jwt.claim.sub','12000000-0000-4000-8000-000000000001'
 insert into public.species_catalog(id,common_name,scientific_name,class_name,order_name,family)
 values ('22000000-0000-4000-8000-000000000001','測試物種','Test species','鳥綱','雀形目','測試科');
 
+insert into public.species_catalog(common_name) values ('Example Species');
+do $catalog_test$ begin
+  begin
+    insert into public.species_catalog(common_name) values (' example species ');
+    raise exception 'Case/whitespace duplicate species name was accepted';
+  exception when unique_violation then null;
+  end;
+end $catalog_test$;
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub','12000000-0000-4000-8000-000000000002',true);
 do $catalog_test$ begin
