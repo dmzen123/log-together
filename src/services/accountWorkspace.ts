@@ -59,7 +59,8 @@ export function claimLegacyWorkspaceOwnership<
   P extends { creatorUserId?: string; memberAccounts?: Array<{ userId: string; nickname: string; role: string }>; members?: string[] },
   R extends { authorUserId?: string; authorNicknameSnapshot?: string },
   T extends { projects: P[]; records: R[] },
->(data: T, userId: string, accountName: string): T {
+>(data: T, userId: string, accountName: string, nickname = accountName): T {
+  const displayName = nickname.trim() || accountName
   let changed = false
   const projects = data.projects.map(project => {
     if (project.creatorUserId || project.memberAccounts?.length) return project
@@ -67,17 +68,17 @@ export function claimLegacyWorkspaceOwnership<
     return {
       ...project,
       creatorUserId: userId,
-      memberAccounts: [{ userId, nickname: accountName, role: 'owner' }],
-      members: [accountName],
+      memberAccounts: [{ userId, nickname: displayName, role: 'owner' }],
+      members: [displayName],
     } as P
   })
   const records = data.records.map(record => {
-    if (record.authorUserId || (record.authorNicknameSnapshot && record.authorNicknameSnapshot !== '目前使用者')) return record
+    if (record.authorUserId || (record.authorNicknameSnapshot && record.authorNicknameSnapshot !== '目前使用者' && record.authorNicknameSnapshot !== displayName && record.authorNicknameSnapshot !== accountName)) return record
     changed = true
     return {
       ...record,
       authorUserId: userId,
-      authorNicknameSnapshot: accountName,
+      authorNicknameSnapshot: displayName,
     } as R
   })
   return changed ? { ...data, projects, records } : data
