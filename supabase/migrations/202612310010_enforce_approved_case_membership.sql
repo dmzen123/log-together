@@ -170,16 +170,20 @@ using (public.is_approved_account() and bucket_id = 'observation-photos'
   and split_part(name, '/', 1) = auth.uid()::text and exists (
     select 1 from public.observations o
     where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
-      and public.is_project_member(o.project_id)
+      and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
   ))
 with check (public.is_approved_account() and bucket_id = 'observation-photos'
   and split_part(name, '/', 1) = auth.uid()::text and exists (
     select 1 from public.observations o
     where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
-      and public.is_project_member(o.project_id)
+      and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
   ));
 
 drop policy if exists observation_photo_objects_delete on storage.objects;
 create policy observation_photo_objects_delete on storage.objects for delete to authenticated
 using (public.is_approved_account() and bucket_id = 'observation-photos'
-  and split_part(name, '/', 1) = auth.uid()::text);
+  and split_part(name, '/', 1) = auth.uid()::text and exists (
+    select 1 from public.observations o
+    where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
+      and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
+  ));
