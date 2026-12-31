@@ -262,9 +262,21 @@ async function pushPhoto(payload: JsonRow): Promise<void> {
     body: JSON.stringify({ id: photoId, observation_id: observationId, object_key: objectKey, mime_type: String(payload.mimeType ?? 'image/jpeg'), file_size_bytes: Number(payload.fileSizeBytes ?? blob.size), created_at: String(payload.createdAt ?? new Date().toISOString()) }),
   })
 }
-async function wasAlreadyApplied(item: SyncQueueItem): Promise<boolean> {
-  const existing = await rows('/rest/v1/sync_idempotency?idempotency_key=eq.' + encodeURIComponent(item.idempotencyKey) + '&select=idempotency_key&limit=1')
-  return existing.length > 0
+async function wasAlreadyApplied(item: SyncQueueItem, userId: string): Promise<boolean> {
+  const existing = await rows('/rest/v1/sync_idempotency?idempotency_key=eq.' + encodeURIComponent(item.idempotencyKey) + '&select=idempotency_key,user_id,entity_type,entity_id&limit=1')
+  if (!existing.length) return false
+  const applied = existing[0]
+  // An idempotency key may only acknowledge the exact operation target
+  // recorded by this account. A stale/corrupt queue item must never be
+  // silently marked synced because another entity reused the same key.
+  if (
+    String(applied.user_id) !== userId ||
+    String(applied.entity_type) !== item.entityType ||
+    String(applied.entity_id) !== item.entityId
+  ) {
+    throw new Error('同步識別碼與雲端既有紀錄不一致，為避免錯誤略過資料，已停止同步。請保留待同步項目並聯絡管理員。')
+  }
+  return true
 }
 async function rememberApplied(item: SyncQueueItem, userId: string): Promise<void> {
   await api('/rest/v1/sync_idempotency', {
@@ -279,7 +291,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       if (authenticatedUserId !== userId) {
         throw new Error('同步登入身分不一致：目前工作階段與工作區帳號不同。為保護案件資料，已停止同步；請登出後重新以原帳號登入。')
       }
-      if (await wasAlreadyApplied(item)) return { status: 'accepted' }
+      if (await wasAlreadyApplied(item, userId)) return { status: 'accepted' }
       const originalPayload = obj(item.payload)
       const merged = await mergeAgainstRemote(item, originalPayload)
       if (merged.conflicts.length) return { status: 'conflict', conflicts: merged.conflicts }
