@@ -8,7 +8,7 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, fetchProjectAttendanceGaps } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, uploadSpeciesCatalogEntriesWithSummary, fetchProjectAttendanceGaps } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
@@ -1716,7 +1716,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           updatedAt: now,
         } : { id: createId(), ...row, isActive: true, updatedAt: now }
       })
-      const saved = await uploadSpeciesCatalogEntries(entries)
+      const upload = await uploadSpeciesCatalogEntriesWithSummary(entries)
+      const saved = upload.entries
       const savedByName = new Map(saved.map(item => [item.commonName.toLocaleLowerCase(), item]))
       setData(prev => ({
         ...prev,
@@ -1725,9 +1726,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           ...saved,
         ],
       }))
-      const added = saved.filter(item => !localByName.has(item.commonName.toLocaleLowerCase())).length
-      const updated = saved.length - added
-      setNotice('雲端物種名錄匯入完成：新增 ' + added + ' 筆、更新 ' + updated + ' 筆；未出現在檔案中的既有物種會保留。')
+      setNotice('雲端物種名錄匯入完成：新增 ' + upload.added + ' 筆、更新 ' + upload.updated + ' 筆；未出現在檔案中的既有物種會保留。')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Excel 名錄匯入失敗；原有雲端名錄未變更')
     }
