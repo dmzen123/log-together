@@ -10,6 +10,7 @@ import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
+import { mergeDownloadedProject } from './services/projectMerge'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -292,20 +293,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         const remoteProjects = new Map(remote.projects.map(item => [item.id, item]))
         const projects = current.projects.map(local => {
           const cloud = remoteProjects.get(local.id)
-          if (!cloud) return local
-          const keepLocal = pendingKeys.has('project:' + local.id)
-          return {
-            ...(keepLocal ? local : { ...local, ...cloud }),
-            zones: [
-              ...local.zones.map(zone => {
-                const remoteZone = cloud.zones.find(item => item.id === zone.id)
-                return remoteZone && !pendingKeys.has('zone:' + zone.id) ? remoteZone : zone
-              }),
-              ...cloud.zones.filter(zone => !local.zones.some(existing => existing.id === zone.id)),
-            ],
-            memberAccounts: cloud.memberAccounts?.length ? cloud.memberAccounts : local.memberAccounts,
-            members: cloud.members?.length ? cloud.members : local.members,
-          }
+          return cloud ? mergeDownloadedProject(local, cloud, pendingKeys) : local
         })
         for (const cloud of remote.projects) if (!projects.some(local => local.id === cloud.id)) projects.push(cloud)
         const records = [...current.records]
