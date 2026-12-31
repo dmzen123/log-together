@@ -48,3 +48,37 @@ export function parseActiveWorkspaceUserId(raw: string): string {
   }
   return (value as { userId: string }).userId
 }
+
+
+/**
+ * Claim identity-less data created before account login by the first account
+ * that binds the legacy device workspace. Named legacy authors are left
+ * untouched because their identity cannot be safely inferred.
+ */
+export function claimLegacyWorkspaceOwnership<
+  P extends { creatorUserId?: string; memberAccounts?: Array<{ userId: string; nickname: string; role: string }>; members?: string[] },
+  R extends { authorUserId?: string; authorNicknameSnapshot?: string },
+  T extends { projects: P[]; records: R[] },
+>(data: T, userId: string, accountName: string): T {
+  let changed = false
+  const projects = data.projects.map(project => {
+    if (project.creatorUserId || project.memberAccounts?.length) return project
+    changed = true
+    return {
+      ...project,
+      creatorUserId: userId,
+      memberAccounts: [{ userId, nickname: accountName, role: 'owner' }],
+      members: [accountName],
+    } as P
+  })
+  const records = data.records.map(record => {
+    if (record.authorUserId || (record.authorNicknameSnapshot && record.authorNicknameSnapshot !== '目前使用者')) return record
+    changed = true
+    return {
+      ...record,
+      authorUserId: userId,
+      authorNicknameSnapshot: accountName,
+    } as R
+  })
+  return changed ? { ...data, projects, records } : data
+}
