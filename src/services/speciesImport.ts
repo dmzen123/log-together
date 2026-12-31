@@ -173,7 +173,7 @@ async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Arr
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength))
     cursor += fullLength
     if (name.endsWith('/')) continue
-    if (name.startsWith('/') || name.includes('\\\\') || name.split('/').some(part => part === '..')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
+    if (name.startsWith('/') || name.includes('\\') || name.split('/').some(part => part === '..')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
     const safePath = normalizeZipPath(name)
     if (!safePath || safePath.startsWith('../')) throw new Error('Excel 壓縮檔包含不安全的檔案路徑')
     if (entries.has(safePath)) throw new Error('Excel 壓縮檔包含重複檔案項目')
