@@ -154,6 +154,16 @@ begin
      or progress_using not like '%is_project_member%' or progress_check not like '%is_project_member%' then
     raise exception 'GPS sync progress writes are missing membership or active-case checks';
   end if;
+
+  if exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and (
+      (tablename = 'gps_tracks' and policyname = 'gps_tracks_owner_read')
+      or (tablename = 'gps_track_points' and policyname in ('gps_points_owner_read', 'gps_points_owner_write'))
+    )
+  ) then
+    raise exception 'Legacy owner-only GPS policies remain and could bypass the tightened policies';
+  end if;
 end
 $gps$;
 rollback;
