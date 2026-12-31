@@ -388,7 +388,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const pendingKeys = new Set(latestQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       const currentProject = data.projects.find(item => item.id === project.id)
       if (!currentProject) throw new Error('找不到本機案件資料')
-      const mergedProject = { ...mergeDownloadedProject(currentProject, remote.project, pendingKeys), accessRevoked: false }
+      const mergedProject = { ...mergeDownloadedProject(currentProject, remote.project, pendingKeys), accessRevoked: false, localDataReleased: false }
       const localCaseRecords = data.records.filter(record => record.projectId === project.id)
       const localRecordById = new Map(localCaseRecords.map(record => [record.id, record]))
       const remoteRecordIds = new Set(remote.records.map(record => record.id))
@@ -451,7 +451,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('本機資料在確認期間有變動，為保護資料，本次沒有釋放空間。請重新檢查後再試。')
         return
       }
-      const nextData = removeProjectSurveyDataLocally(latestData, project.id)
+      const releasedData = removeProjectSurveyDataLocally(latestData, project.id)
+      const nextData: AppData = { ...releasedData, projects: releasedData.projects.map(item => item.id === project.id ? { ...item, localDataReleased: true } : item) }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(nextData)
