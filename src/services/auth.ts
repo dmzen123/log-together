@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { createSecureId } from './secureId'
-import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, saveAuthSessionCache } from './storage'
+import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, restoreActiveAccountWorkspace, saveAuthSessionCache, setActiveAccountWorkspace } from './storage'
 
 export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
 export type AccountProfile = {
@@ -90,6 +90,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   let phoneClaimed = false
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
+    await setActiveAccountWorkspace(profile.userId)
     const owner = await loadAuthDeviceOwner()
     if (owner && owner.userId !== profile.userId) {
       throw new Error(`這台裝置的本機資料已綁定帳號「${owner.accountName}」，請使用原帳號或另一台裝置登入。`)
@@ -106,8 +107,10 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   }
 }
 export async function restoreSession(): Promise<{ profile: AccountProfile; offline: boolean } | null> {
+  await restoreActiveAccountWorkspace()
   const cached = await readCache()
   if (!cached) return null
+  await setActiveAccountWorkspace(cached.profile.userId)
   try {
     const owner = await loadAuthDeviceOwner()
     if (owner && owner.userId !== cached.profile.userId) throw new Error('本機資料帳號綁定不一致，為保護資料已停止登入')
