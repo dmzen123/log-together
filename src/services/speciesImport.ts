@@ -11,7 +11,7 @@ export type SpeciesImportRow = {
 }
 
 const HEADER_ALIASES: Record<keyof SpeciesImportRow, string[]> = {
-  commonName: ['中文名', '中文名稱', '物種中文名', '物種名稱', '俗名'],
+  commonName: ['中文名', '中文名稱', '物種中文名', '物種名稱', '俗名', 'common name', 'commonname'],
   scientificName: ['學名', 'scientificname', 'scientific name'],
   kingdom: ['界', 'kingdom'],
   phylum: ['門', 'phylum'],
