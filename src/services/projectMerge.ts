@@ -29,7 +29,9 @@ export function mergeDownloadedProject<T extends DownloadableProject>(
     return pendingKeys.has('zone:' + zone.id) ? [zone] : []
   })
   for (const zone of cloud.zones) {
-    if (!localZoneIds.has(zone.id)) zones.push(zone)
+    // A zone absent locally but present in the pending queue is a local delete.
+    // Do not resurrect it from the cloud before that delete has been uploaded.
+    if (!localZoneIds.has(zone.id) && !pendingKeys.has('zone:' + zone.id)) zones.push(zone)
   }
 
   return {
@@ -51,4 +53,14 @@ export function revokeDownloadedProjectAccess<T extends DownloadableProject & {
 }>(local: T, hasSyncedBefore: boolean): T {
   if (!hasSyncedBefore) return local
   return { ...local, accessRevoked: true, memberAccounts: [], members: [] }
+}
+
+
+/** Do not resurrect a locally deleted cloud case during a download merge. */
+export function shouldAppendDownloadedProject(
+  projectId: string,
+  localProjectIds: ReadonlySet<string>,
+  pendingKeys: ReadonlySet<string>,
+): boolean {
+  return !localProjectIds.has(projectId) && !pendingKeys.has('project:' + projectId)
 }
