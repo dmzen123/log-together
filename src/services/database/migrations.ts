@@ -90,6 +90,15 @@ export async function applyLocalDatabaseSchema(
       }
     }
 
+    // Persist local GPS point release state without changing cloud track data.
+    if (database.query) {
+      const trackColumns = await database.query('PRAGMA table_info(gps_tracks)')
+      const names = new Set((trackColumns.values ?? []).map(row => String(row.name)))
+      if (!names.has('local_points_released')) {
+        await database.execute('ALTER TABLE gps_tracks ADD COLUMN local_points_released INTEGER NOT NULL DEFAULT 0 CHECK (local_points_released IN (0, 1))')
+      }
+    }
+
     // Upgrade the original membership role constraint without losing existing rows.
     // Older installations allowed only 'creator' and 'member'; the current
     // account model also needs multiple case administrators.
