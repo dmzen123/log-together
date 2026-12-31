@@ -20,6 +20,7 @@ select public.add_project_member('21000000-0000-4000-8000-000000000001', 'admin_
 select public.add_project_member('21000000-0000-4000-8000-000000000001', 'member_disabled_test', 'member');
 
 reset role;
+select set_config('request.jwt.claim.sub', '', true);
 update public.user_profiles set approval_status = 'disabled'
 where user_id = '11000000-0000-4000-8000-000000000002';
 
@@ -40,6 +41,7 @@ end
 $$;
 
 reset role;
+select set_config('request.jwt.claim.sub', '', true);
 update public.user_profiles set approval_status = 'pending'
 where user_id = '11000000-0000-4000-8000-000000000003';
 
