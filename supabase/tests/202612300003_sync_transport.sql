@@ -72,7 +72,7 @@ end $sync_test$;
 -- Outsiders cannot see case observations or private photo objects.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000003',true);
-do $$ begin
+do $sync_test$ begin
  if (select count(*) from public.observations) <> 0 then raise exception 'Outsider can read case observations'; end if;
  if (select count(*) from storage.objects where bucket_id='observation-photos') <> 0 then raise exception 'Outsider can read photo objects'; end if;
  if (select count(*) from public.gps_track_points) <> 0 then raise exception 'Outsider can read GPS points'; end if;
