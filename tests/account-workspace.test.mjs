@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from '../src/services/accountWorkspace.ts'
+import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from '../src/services/accountWorkspace.ts'
 
 test('first account keeps the legacy local workspace', async () => {
   assert.deepEqual(
@@ -51,3 +51,28 @@ test('malformed or empty account workspace selectors are rejected', () => {
   assert.throws(() => parseActiveWorkspaceUserId(JSON.stringify({ nativeDatabaseName: 'log_together' })), /缺少有效帳號/)
   assert.throws(() => parseActiveWorkspaceUserId(JSON.stringify({ userId: '  ' })), /缺少有效帳號/)
 })
+
+
+test('claims identity-less legacy cases and records for the first bound account', () => {
+  const legacy = {
+    projects: [{ id: 'old-case', name: '舊案件', members: ['目前使用者'], zones: [] }],
+    records: [
+      { id: 'old-record', authorNicknameSnapshot: '目前使用者' },
+      { id: 'named-record', authorNicknameSnapshot: '舊紀錄者' },
+    ],
+  }
+  const claimed = claimLegacyWorkspaceOwnership(legacy, 'user-a', '第一位帳號')
+  assert.equal(claimed.projects[0].creatorUserId, 'user-a')
+  assert.deepEqual(claimed.projects[0].memberAccounts, [{ userId: 'user-a', nickname: '第一位帳號', role: 'owner' }])
+  assert.equal(claimed.records[0].authorUserId, 'user-a')
+  assert.equal(claimed.records[1].authorUserId, undefined)
+})
+
+test('does not overwrite identities already present in legacy data', () => {
+  const data = {
+    projects: [{ id: 'case', creatorUserId: 'existing-owner', members: ['Owner'], memberAccounts: [{ userId: 'existing-owner', nickname: 'Owner', role: 'owner' }] }],
+    records: [{ id: 'record', authorUserId: 'existing-author', authorNicknameSnapshot: 'Author' }],
+  }
+  assert.equal(claimLegacyWorkspaceOwnership(data, 'user-b', 'Second account'), data)
+})
+
