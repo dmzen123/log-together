@@ -41,8 +41,14 @@ export function getProjectReleaseBlockers(project: Project, data: AppData, queue
     if (item.entityType === 'project') return item.entityId === project.id
     if (item.entityType === 'zone') return zoneIds.has(item.entityId)
     if (item.entityType === 'observation') return recordIds.has(item.entityId)
-    if (item.entityType === 'photo') return photoIds.has(item.entityId)
-    if (item.entityType === 'observation_history') return historyIds.has(item.entityId)
+    if (item.entityType === 'photo') {
+      const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
+      return photoIds.has(item.entityId) || (typeof payload.observationId === 'string' && recordIds.has(payload.observationId))
+    }
+    if (item.entityType === 'observation_history') {
+      const payload = item.payload && typeof item.payload === 'object' ? item.payload as Record<string, unknown> : {}
+      return historyIds.has(item.entityId) || (typeof payload.recordId === 'string' && recordIds.has(payload.recordId))
+    }
     return false
   })
   if (hasPending) blockers.push('此案件仍有待同步、失敗或衝突項目')
