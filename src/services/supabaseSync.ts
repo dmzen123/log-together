@@ -569,18 +569,31 @@ export async function verifyProjectCloudBackup(
   return { safe: reasons.length === 0, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
 }
 
-export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
-  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, historyRows, memberRows, speciesRows] = await Promise.all([
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = []): Promise<RemoteWorkspace> {
+  const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
+  const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
+  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
-    allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc'),
+    allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc' + exclusion),
     allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc'),
     allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
-    allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc'),
-    allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
     allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
   ])
+  const observationIds = observationRows.map(row => String(row.id))
+  const photoRows: JsonRow[] = []
+  const historyRows: JsonRow[] = []
+  for (let offset = 0; offset < observationIds.length; offset += 100) {
+    const ids = observationIds.slice(offset, offset + 100)
+    const filter = encodeURIComponent('(' + ids.join(',') + ')')
+    const [photoBatch, historyBatch] = await Promise.all([
+      allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc&observation_id=in.' + filter),
+      allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc&observation_id=in.' + filter),
+    ])
+    photoRows.push(...photoBatch)
+    historyRows.push(...historyBatch)
+  }
   const projects: Project[] = projectRows.map(p => ({
     id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
     description: String(p.description ?? ''), status: p.status as Project['status'], zones: zoneRows.filter(z => z.project_id === p.id).map(z => ({ id: String(z.id), name: String(z.name), sortOrder: Number(z.sort_order ?? 0), remoteId: String(z.id), syncStatus: 'synced' as const })),
