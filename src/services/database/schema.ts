@@ -14,7 +14,7 @@
  */
 
 export const LOCAL_DATABASE_NAME = 'log_together'
-export const LOCAL_DATABASE_VERSION = 3
+export const LOCAL_DATABASE_VERSION = 4
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS app_state (
@@ -69,6 +69,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     archived_at TEXT,
+    access_revoked INTEGER NOT NULL DEFAULT 0 CHECK (access_revoked IN (0, 1)),
     CHECK (end_date >= start_date)
   )`,
 
