@@ -3,7 +3,7 @@ import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { createSecureId } from './secureId'
-import { resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
+import { parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -2273,8 +2273,7 @@ export async function restoreActiveAccountWorkspace(): Promise<void> {
   const raw = localStorage.getItem(ACTIVE_WORKSPACE_KEY)
   if (!raw) return
   try {
-    const saved = JSON.parse(raw) as { userId?: unknown }
-    if (typeof saved.userId !== 'string' || !saved.userId.trim()) return
+    const savedUserId = parseActiveWorkspaceUserId(raw)
 
     // The selector is stored in localStorage and is therefore not trusted.
     // Re-read the legacy workspace owner and derive both database names from
@@ -2309,20 +2308,22 @@ export async function restoreActiveAccountWorkspace(): Promise<void> {
     }
 
     const { nativeDatabaseName, browserDatabaseName } =
-      await resolveAccountWorkspaceDatabaseNames(saved.userId, legacyOwnerUserId)
-    activeWorkspaceUserId = saved.userId
+      await resolveAccountWorkspaceDatabaseNames(savedUserId, legacyOwnerUserId)
+    activeWorkspaceUserId = savedUserId
     if (activeNativeDatabaseName !== nativeDatabaseName) {
       activeNativeDatabaseName = nativeDatabaseName
       nativeDatabaseReady = null
     }
     activeBrowserDatabaseName = browserDatabaseName
     localStorage.setItem(ACTIVE_WORKSPACE_KEY, JSON.stringify({
-      userId: saved.userId,
+      userId: savedUserId,
       nativeDatabaseName,
       browserDatabaseName,
     }))
   } catch {
-    // A malformed selector is ignored; the legacy workspace remains untouched.
+    // Never silently fall back to the legacy workspace: doing so could restore
+    // a different account's cached session and expose its local data.
+    throw new Error('無法安全恢復上次使用的帳號資料空間；為避免載入其他帳號資料，已停止自動登入。請重新登入。')
   }
 }
 
