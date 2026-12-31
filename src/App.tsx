@@ -8,7 +8,7 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace, uploadSpeciesCatalogEntries } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, uploadSpeciesCatalogEntries, fetchProjectAttendanceGaps } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedProject, revokeDownloadedProjectAccess } from './services/projectMerge'
@@ -131,6 +131,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const [mergeTrackIds, setMergeTrackIds] = useState<string[]>([])
   const [adminStatsOpen, setAdminStatsOpen] = useState(false)
   const [attendanceAuditOpen, setAttendanceAuditOpen] = useState(false)
+  const [attendanceGaps, setAttendanceGaps] = useState<Awaited<ReturnType<typeof fetchProjectAttendanceGaps>>>([])
+  const [attendanceGapLoading, setAttendanceGapLoading] = useState(false)
   const [storagePanelOpen, setStoragePanelOpen] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const isAdmin = profile?.role === 'system_admin'
@@ -228,6 +230,20 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     } catch (error) { setNotice(error instanceof Error ? error.message : '讀取同步狀態失敗') }
     finally { setSyncQueueLoading(false) }
   }
+  const refreshAttendanceGaps = async () => {
+    if (!profile || offline) { setAttendanceGaps([]); return }
+    setAttendanceGapLoading(true)
+    try {
+      setAttendanceGaps(await fetchProjectAttendanceGaps())
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '讀取案件出勤提醒失敗')
+    } finally { setAttendanceGapLoading(false) }
+  }
+  useEffect(() => {
+    if (page !== 'projects' || !profile || offline) return
+    void refreshAttendanceGaps()
+  }, [page, profile?.userId, offline])
+
   const retryFailedSync = async () => {
     try {
       const count = await retryFailedSyncQueue()
@@ -1698,7 +1714,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           <div className="section-heading"><div><h2>我的案件</h2><p>選擇案件，進入分區開始調查</p></div><button className="text-button" onClick={() => setPage('projects')}>查看全部 →</button></div>
           {activeProjects.length ? <div className="project-grid">{activeProjects.slice().sort((a,b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt)).slice(0, 2).map(p => <button className="project-card" key={p.id} onClick={() => goToProject(p)}><div className="project-card-top"><span className="project-symbol">⌖</span><span className="status-pill live">{p.status}</span></div><h3>{p.name}</h3><div className="project-card-bottom"><span>▤ {p.zones.length} 個分區</span><span>♙ {(p.members ?? []).join('、') || '尚無成員'}</span></div></button>)}</div> : <div className="empty-panel"><h3>目前還沒有案件</h3><p>建立第一個調查案件，就可以開始新增分區及調查紀錄。</p><button className="primary-button" onClick={openNewProject}>＋ 建立案件</button></div>}
         </>}
-        {page === 'projects' && <><div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
+        {page === 'projects' && <>{attendanceGaps.length > 0 && <section className="admin-stats-panel"><div className="section-heading"><div><h2>案件出勤提醒</h2><p>以下成員已同步案件調查紀錄，但案件日期範圍內尚未找到上班打卡。</p></div><button className="text-button" onClick={() => void refreshAttendanceGaps()} disabled={attendanceGapLoading}>{attendanceGapLoading ? '檢查中…' : '重新檢查'}</button></div><div className="admin-project-stat-list">{attendanceGaps.map(gap => <div key={gap.project_id + ':' + gap.member_user_id}><span><strong>{gap.project_name} · {gap.member_nickname}</strong><small>{gap.start_date} ～ {gap.end_date}</small></span><b>缺少上班打卡</b></div>)}</div></section>}<div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
           {projectForm && <div className="form-panel"><h3>{editingProjectId ? '修改案件' : '建立新案件'}</h3><div className="form-grid"><label>案件名稱<input value={projectDraft.name} onChange={e => setProjectDraft({ ...projectDraft, name: e.target.value })} placeholder="例如：1151012-1019 大雪山"/></label><label>案件說明（選填）<input value={projectDraft.description} onChange={e => setProjectDraft({ ...projectDraft, description: e.target.value })} placeholder="簡短說明"/></label></div><div className="form-actions"><button className="secondary-button" onClick={() => setProjectForm(false)}>取消</button><button className="primary-button" onClick={saveProject}>保存案件</button></div></div>}
           {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="row-actions">{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button>{canManageProject(p) && <><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{!data.records.some(record => record.projectId === p.id) && <button className="secondary-button" onClick={() => deleteEmptyProject(p)}>刪除空案件</button>}{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
         </>}
