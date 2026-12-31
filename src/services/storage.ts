@@ -2270,6 +2270,7 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
   if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
   if (activeWorkspaceUserId === userId) return
   await appDataSaveQueue
+  if (nativeDatabaseReady) await nativeDatabaseReady
 
   let legacyOwner: { userId: string; accountName: string } | null = null
   if (Capacitor.isNativePlatform()) {
