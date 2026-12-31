@@ -133,6 +133,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const [attendanceAuditOpen, setAttendanceAuditOpen] = useState(false)
   const [attendanceGaps, setAttendanceGaps] = useState<Awaited<ReturnType<typeof fetchProjectAttendanceGaps>>>([])
   const [attendanceGapLoading, setAttendanceGapLoading] = useState(false)
+  const attendanceGapRequestRef = useRef(0)
   const [storagePanelOpen, setStoragePanelOpen] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const isAdmin = profile?.role === 'system_admin'
@@ -232,14 +233,22 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   const refreshAttendanceGaps = async () => {
     if (!profile || offline) { setAttendanceGaps([]); return }
+    const requestId = ++attendanceGapRequestRef.current
+    const requestedUserId = profile.userId
     setAttendanceGapLoading(true)
     try {
-      setAttendanceGaps(await fetchProjectAttendanceGaps())
+      const gaps = await fetchProjectAttendanceGaps()
+      if (requestId === attendanceGapRequestRef.current && requestedUserId === profile?.userId) setAttendanceGaps(gaps)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : '讀取案件出勤提醒失敗')
-    } finally { setAttendanceGapLoading(false) }
+      if (requestId === attendanceGapRequestRef.current) setNotice(error instanceof Error ? error.message : '讀取案件出勤提醒失敗')
+    } finally {
+      if (requestId === attendanceGapRequestRef.current) setAttendanceGapLoading(false)
+    }
   }
   useEffect(() => {
+    attendanceGapRequestRef.current += 1
+    setAttendanceGaps([])
+    setAttendanceGapLoading(false)
     if (page !== 'projects' || !profile || offline) return
     void refreshAttendanceGaps()
   }, [page, profile?.userId, offline])
