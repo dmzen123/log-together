@@ -70,12 +70,15 @@ function parseXml(source: string, label: string): XMLDocument {
 }
 
 function normalizeZipPath(path: string): string {
+  const parts: string[] = []
   const cleanPath = path.startsWith('/') ? path.slice(1) : path
   for (const part of cleanPath.split('/')) {
     if (!part || part === '.') continue
     if (part === '..') parts.pop()
     else parts.push(part)
   }
+  return parts.join('/')
+}
   return parts.join('/')
 }
 
