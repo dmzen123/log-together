@@ -71,3 +71,16 @@ test('release is blocked until the case itself is confirmed synced', () => {
   const blockers = getProjectReleaseBlockers(project({ syncStatus: 'pending' }), data(), [])
   assert.ok(blockers.includes('案件本身尚未確認同步完成'))
 })
+
+
+test('release is blocked by a queued photo whose local metadata row is missing', () => {
+  const queuedPhoto = { ...queueItem('photo', 'orphan-photo', 'failed'), payload: { observationId: 'record-a' } }
+  const blockers = getProjectReleaseBlockers(project(), data(), [queuedPhoto])
+  assert.ok(blockers.includes('此案件仍有待同步、失敗或衝突項目'))
+})
+
+test('release refuses a case with no locally retained survey data', () => {
+  const emptyCaseData = { ...data(), records: [], photos: [], recordHistory: [] }
+  const blockers = getProjectReleaseBlockers(project(), emptyCaseData, [])
+  assert.ok(blockers.includes('此案件目前沒有可釋放的本機歷史資料'))
+})
