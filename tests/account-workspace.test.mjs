@@ -59,13 +59,15 @@ test('claims identity-less legacy cases and records for the first bound account'
     records: [
       { id: 'old-record', authorNicknameSnapshot: '目前使用者' },
       { id: 'named-record', authorNicknameSnapshot: '舊紀錄者' },
+      { id: 'nickname-record', authorNicknameSnapshot: '舊暱稱' },
     ],
   }
-  const claimed = claimLegacyWorkspaceOwnership(legacy, 'user-a', '第一位帳號')
+  const claimed = claimLegacyWorkspaceOwnership(legacy, 'user-a', 'account-a', '舊暱稱')
   assert.equal(claimed.projects[0].creatorUserId, 'user-a')
-  assert.deepEqual(claimed.projects[0].memberAccounts, [{ userId: 'user-a', nickname: '第一位帳號', role: 'owner' }])
+  assert.deepEqual(claimed.projects[0].memberAccounts, [{ userId: 'user-a', nickname: '舊暱稱', role: 'owner' }])
   assert.equal(claimed.records[0].authorUserId, 'user-a')
   assert.equal(claimed.records[1].authorUserId, undefined)
+  assert.equal(claimed.records[2].authorUserId, 'user-a')
 })
 
 test('does not overwrite identities already present in legacy data', () => {
