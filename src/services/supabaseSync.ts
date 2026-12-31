@@ -547,7 +547,10 @@ export async function verifyProjectCloudBackup(
   const records = data.records.filter(record => record.projectId === project.id)
   const recordIds = new Set(records.map(record => record.id))
   const photos = data.photos.filter(photo => recordIds.has(photo.observationId))
+  const photoIds = new Set(photos.map(photo => photo.id))
   const history = data.recordHistory.filter(item => recordIds.has(item.recordId))
+  const historyIds = new Set(history.map(item => item.id))
+  const zones = project.zones
   const reasons = getProjectReleaseBlockers(project, data, queue)
   if (reasons.length) return { safe: false, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
 
