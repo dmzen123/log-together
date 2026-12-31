@@ -11,7 +11,7 @@ import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace, uploadSpeciesCatalogEntries, fetchProjectAttendanceGaps } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
-import { mergeDownloadedProject, revokeDownloadedProjectAccess } from './services/projectMerge'
+import { mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -325,7 +325,13 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
             || syncQueue.some(item => item.entityType === 'project' && item.entityId === local.id && item.status === 'synced')
           return revokeDownloadedProjectAccess(local, hasSyncedBefore)
         })
-        for (const cloud of remote.projects) if (!projects.some(local => local.id === cloud.id)) projects.push(cloud)
+        const localProjectIds = new Set(projects.map(project => project.id))
+        for (const cloud of remote.projects) {
+          if (shouldAppendDownloadedProject(cloud.id, localProjectIds, pendingKeys)) {
+            projects.push(cloud)
+            localProjectIds.add(cloud.id)
+          }
+        }
         const records = [...current.records]
         for (const cloud of remote.records) {
           const index = records.findIndex(local => local.id === cloud.id)
