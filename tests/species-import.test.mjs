@@ -37,7 +37,7 @@ test('rejects duplicate common names in one workbook', () => {
 
 test('rejects XLSX files outside the allowed size range before reading bytes', () => {
   assert.throws(() => validateXlsxFileSize(0), /大小不正確/)
-  assert.throws(() => validateXlsxFileSize(10 * 1024 * 1024 + 1), /超過 10 MB/)
+  assert.throws(() => validateXlsxFileSize(20 * 1024 * 1024 + 1), /超過 20 MB/)
   assert.doesNotThrow(() => validateXlsxFileSize(1024))
 })
 
