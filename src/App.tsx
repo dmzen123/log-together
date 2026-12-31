@@ -268,16 +268,16 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         throw new Error('這條軌跡仍有待同步或衝突項目，請先完成同步再下載')
       }
       const remote = await downloadSupabaseTrack(track.remoteId ?? track.id)
+      const counts = await loadGpsTrackPointCounts()
       const nextData: AppData = {
         ...data,
         gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...remote.track, localPointsReleased: false } : item),
       }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
-      setData(nextData)
-      const counts = await loadGpsTrackPointCounts()
       gpsPointCountsRef.current = counts
       setGpsPointCounts(counts)
+      setData(nextData)
       gpsPointsByTrack.current.delete(track.id)
       gpsRecentPointsByTrack.current.delete(track.id)
       gpsSampleStrideByTrack.current.delete(track.id)
@@ -313,16 +313,16 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         return
       }
       await deleteGpsTrackPointsForTrack(track.id)
+      const counts = await loadGpsTrackPointCounts()
       const nextData: AppData = {
         ...data,
         gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...item, localPointsReleased: true } : item),
       }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
-      setData(nextData)
-      const counts = await loadGpsTrackPointCounts()
       gpsPointCountsRef.current = counts
       setGpsPointCounts(counts)
+      setData(nextData)
       gpsPointsByTrack.current.delete(track.id)
       gpsRecentPointsByTrack.current.delete(track.id)
       gpsSampleStrideByTrack.current.delete(track.id)
