@@ -16,6 +16,7 @@ import {
   type AppData,
 } from './storage'
 import { mergeThreeWay } from './sync'
+import { getProjectReleaseBlockers } from './projectLocalData'
 import type { SyncQueueItem } from './storage'
 import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
 
@@ -538,24 +539,8 @@ export async function verifyProjectCloudBackup(
   const records = data.records.filter(record => record.projectId === project.id)
   const recordIds = new Set(records.map(record => record.id))
   const photos = data.photos.filter(photo => recordIds.has(photo.observationId))
-  const photoIds = new Set(photos.map(photo => photo.id))
   const history = data.recordHistory.filter(item => recordIds.has(item.recordId))
-  const historyIds = new Set(history.map(item => item.id))
-  const zones = project.zones
-  const reasons: string[] = []
-  if (!project.remoteId || project.remoteId !== project.id || project.syncStatus !== 'synced') reasons.push('案件本身尚未確認同步完成')
-  if (project.status !== '已完成') reasons.push('只有已完成案件可以釋放本機資料')
-  const zoneIds = new Set(zones.map(zone => zone.id))
-  const hasPending = queue.some(item => {
-    if (item.status === 'synced') return false
-    if (item.entityType === 'project') return item.entityId === project.id
-    if (item.entityType === 'zone') return zoneIds.has(item.entityId)
-    if (item.entityType === 'observation') return recordIds.has(item.entityId)
-    if (item.entityType === 'photo') return photoIds.has(item.entityId)
-    if (item.entityType === 'observation_history') return historyIds.has(item.entityId)
-    return false
-  })
-  if (hasPending) reasons.push('此案件仍有待同步、失敗或衝突項目')
+  const reasons = getProjectReleaseBlockers(project, data, queue)
   if (reasons.length) return { safe: false, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
 
   const encodedId = encodeURIComponent(project.id)
