@@ -93,6 +93,15 @@ async function allRows(path: string): Promise<JsonRow[]> {
   }
   return output
 }
+async function allRowsForObservationIds(table: string, observationIds: string[], select = '*', order = ''): Promise<JsonRow[]> {
+  const output: JsonRow[] = []
+  for (let offset = 0; offset < observationIds.length; offset += 100) {
+    const filter = encodeURIComponent('(' + observationIds.slice(offset, offset + 100).join(',') + ')')
+    const ordering = order ? '&order=' + order : ''
+    output.push(...await allRows('/rest/v1/' + table + '?select=' + select + ordering + '&observation_id=in.' + filter))
+  }
+  return output
+}
 async function upsert(table: string, value: JsonRow): Promise<void> {
   await api('/rest/v1/' + table + '?on_conflict=id', {
     method: 'POST',
@@ -485,11 +494,10 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
   ])
   if (projectRows.length !== 1) throw new Error('雲端找不到此案件，或目前帳號沒有案件存取權')
   const observationIds = observationRows.map(row => String(row.id))
-  const inFilter = observationIds.length ? '&observation_id=in.' + encodeURIComponent('(' + observationIds.join(',') + ')') : ''
-  const [photoRows, historyRows] = observationIds.length ? await Promise.all([
-    allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc' + inFilter),
-    allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc' + inFilter),
-  ]) : [[], []]
+  const [photoRows, historyRows] = await Promise.all([
+    allRowsForObservationIds('observation_photos', observationIds, '*', 'created_at.asc,id.asc'),
+    allRowsForObservationIds('observation_history', observationIds, '*', 'changed_at.asc,id.asc'),
+  ])
   const p = projectRows[0]
   const project: Project = {
     id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
@@ -556,10 +564,9 @@ export async function verifyProjectCloudBackup(
   if (records.some(record => !cloudRecordIds.has(record.id))) reasons.push('部分調查紀錄尚未完整保存到雲端')
   if (records.length) {
     const ids = [...recordIds]
-    const filter = encodeURIComponent('(' + ids.join(',') + ')')
     const [cloudPhotos, cloudHistory] = await Promise.all([
-      photoIds.size ? allRows('/rest/v1/observation_photos?select=id,object_key&observation_id=in.' + filter) : Promise.resolve([]),
-      historyIds.size ? allRows('/rest/v1/observation_history?select=id&observation_id=in.' + filter) : Promise.resolve([]),
+      photoIds.size ? allRowsForObservationIds('observation_photos', ids, 'id,object_key') : Promise.resolve([]),
+      historyIds.size ? allRowsForObservationIds('observation_history', ids, 'id') : Promise.resolve([]),
     ])
     const cloudPhotoById = new Map(cloudPhotos.map(row => [String(row.id), row]))
     const cloudHistoryIds = new Set(cloudHistory.map(row => String(row.id)))
