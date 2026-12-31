@@ -48,3 +48,20 @@ test('pending local zones survive; cloud changes apply and removed cloud zones d
     { id: 'zone-cloud', name: '雲端新增', sortOrder: 1 },
   ])
 })
+
+
+test('a previously synced case absent from cloud is hidden and its stale members are cleared', async () => {
+  const { revokeDownloadedProjectAccess } = await import('../src/services/projectMerge.ts')
+  const local = project({ remoteId: 'case-1', syncStatus: 'synced' })
+  const revoked = revokeDownloadedProjectAccess(local, true)
+  assert.equal(revoked.accessRevoked, true)
+  assert.deepEqual(revoked.memberAccounts, [])
+  assert.deepEqual(revoked.members, [])
+  assert.equal(revoked.zones.length, local.zones.length)
+})
+
+test('a never-synced local case is not revoked when absent from cloud', async () => {
+  const { revokeDownloadedProjectAccess } = await import('../src/services/projectMerge.ts')
+  const local = project({ syncStatus: 'local' })
+  assert.equal(revokeDownloadedProjectAccess(local, false), local)
+})
