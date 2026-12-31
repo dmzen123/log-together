@@ -85,6 +85,9 @@ export async function applyLocalDatabaseSchema(
       if (!names.has('access_revoked')) {
         await database.execute('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0 CHECK (access_revoked IN (0, 1))')
       }
+      if (!names.has('local_data_released')) {
+        await database.execute('ALTER TABLE projects ADD COLUMN local_data_released INTEGER NOT NULL DEFAULT 0 CHECK (local_data_released IN (0, 1))')
+      }
     }
 
     // Upgrade the original membership role constraint without losing existing rows.
