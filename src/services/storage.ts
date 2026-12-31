@@ -3,7 +3,7 @@ import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { createSecureId } from './secureId'
-import { parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
+import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -2427,6 +2427,14 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
   const current = await loadAuthDeviceOwner()
   if (current && current.userId !== userId) {
     throw new Error(`這台裝置的本機資料已綁定帳號「${current.accountName}」。為避免不同帳號看到彼此的未同步資料，目前不允許直接切換帳號。`)
+  }
+  const isLegacyWorkspace = Capacitor.isNativePlatform()
+    ? activeNativeDatabaseName === LEGACY_LOCAL_DATABASE_NAME
+    : activeBrowserDatabaseName === LEGACY_BROWSER_DATABASE_NAME
+  if (isLegacyWorkspace) {
+    const legacyData = await loadAppData()
+    const claimedData = claimLegacyWorkspaceOwnership(legacyData, userId, accountName)
+    if (claimedData !== legacyData) await saveAppData(claimedData)
   }
   if (current) return
   if (Capacitor.isNativePlatform()) {
