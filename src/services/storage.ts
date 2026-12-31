@@ -738,6 +738,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
 export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueueSync?: boolean; allowExisting?: boolean } = {}): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，GPS 資料暫時無法寫入'))
   if (!points.length) return Promise.resolve()
   if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
   const write = appDataSaveQueue.then(async () => {
@@ -794,6 +795,7 @@ export function isGpsMergePending(track: GpsTrack): boolean {
 
 /** Remove only a partially-created destination track during a failed merge rollback. */
 export function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，GPS 資料暫時無法刪除'))
   if (!trackId) return Promise.resolve()
   // Serialize this deletion with saves and GPS appends. Account switching waits
   // for this queue before changing the active database, so a rollback can never
@@ -2144,6 +2146,7 @@ async function writeAllBrowserSyncItems(items: SyncStoreItem[]): Promise<void> {
 }
 
 export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean; skipSyncQueue?: boolean } = {}): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，資料暫時無法寫入'))
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
     const baselineSnapshot = lastPersistedNativeSnapshot
