@@ -79,6 +79,15 @@ end $sync_test$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
 do $sync_test$ begin
+ update public.observations set notes='forged by case owner'
+ where id='41000000-0000-4000-8000-000000000001';
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='') then
+   raise exception 'Case owner edited another member observation';
+ end if;
+ delete from public.observations where id='41000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case owner deleted another member observation';
+ end if;
  if (select count(*) from public.observation_photos) <> 1 then raise exception 'Case member photo metadata not shared'; end if;
  if (select count(*) from storage.objects where bucket_id='observation-photos') <> 1 then raise exception 'Case member photo object not shared'; end if;
  if (select count(*) from public.gps_tracks) <> 0 then raise exception 'GPS track leaked to another account'; end if;
@@ -113,6 +122,17 @@ do $sync_test$ begin
    raise exception 'A case administrator forged a photo object owner path';
  exception when insufficient_privilege then null;
  end;
+end $sync_test$;
+
+-- The author can still edit their own observation.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+update public.observations set notes='edited by author'
+where id='41000000-0000-4000-8000-000000000001';
+do $sync_test$ begin
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='edited by author') then
+   raise exception 'Observation author cannot edit their own record';
+ end if;
 end $sync_test$;
 
 -- Outsiders cannot see case observations or private photo objects.
