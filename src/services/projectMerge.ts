@@ -41,3 +41,14 @@ export function mergeDownloadedProject<T extends DownloadableProject>(
     members: cloud.members ?? [],
   }
 }
+
+
+/** Hide a previously synced case when it disappears from the authenticated cloud workspace. */
+export function revokeDownloadedProjectAccess<T extends DownloadableProject & {
+  remoteId?: string
+  syncStatus?: string
+  accessRevoked?: boolean
+}>(local: T, hasSyncedBefore: boolean): T {
+  if (!hasSyncedBefore) return local
+  return { ...local, accessRevoked: true, memberAccounts: [], members: [] }
+}
