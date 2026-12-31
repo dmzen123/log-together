@@ -18,6 +18,10 @@ create table if not exists public.species_catalog (
 create index if not exists species_catalog_taxonomy_idx
   on public.species_catalog (class_name, order_name, family, common_name);
 
+-- Keep case/whitespace variants from becoming duplicate species names.
+create unique index if not exists species_catalog_common_name_normalized_uidx
+  on public.species_catalog (lower(btrim(common_name)));
+
 alter table public.species_catalog enable row level security;
 grant select, insert, update, delete on public.species_catalog to authenticated;
 
