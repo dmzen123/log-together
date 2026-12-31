@@ -8,7 +8,7 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, uploadSpeciesCatalogEntries } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedProject, revokeDownloadedProjectAccess } from './services/projectMerge'
@@ -317,7 +317,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         const photos = [...current.photos]
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
         const recordHistory = mergeByIdPreservingLocal(current.recordHistory, remote.recordHistory)
-        return { ...current, projects, records, gpsTracks, attendanceEvents, photos, recordHistory }
+        return { ...current, projects, records, gpsTracks, attendanceEvents, photos, recordHistory, speciesCatalog: remote.speciesCatalog.length ? remote.speciesCatalog : current.speciesCatalog }
       })
       const downloadedPointCounts = await loadGpsTrackPointCounts()
       gpsPointCountsRef.current = downloadedPointCounts
@@ -1438,10 +1438,11 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setRecordDraft(prev => ({ ...prev, species: item.commonName }))
     setSpeciesPickerOpen(false)
   }
-  function addCatalogSpecies() {
+  async function addCatalogSpecies() {
     const commonName = speciesDraft.commonName.trim()
     if (!commonName) { setNotice('物種中文名必填'); return }
-    if (data.speciesCatalog.some(item => item.commonName === commonName)) { setNotice('名錄中已有相同中文名'); return }
+    if (!profile || offline || !isAdmin) { setNotice('請以管理員帳號連線後再更新雲端物種名錄'); return }
+    if (data.speciesCatalog.some(item => item.commonName.toLocaleLowerCase() === commonName.toLocaleLowerCase())) { setNotice('名錄中已有相同中文名'); return }
     const entry: SpeciesCatalogEntry = {
       id: createId(), commonName, scientificName: speciesDraft.scientificName.trim(),
       kingdom: '', phylum: '', className: speciesDraft.className.trim(),
@@ -1449,41 +1450,53 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       genus: speciesDraft.genus.trim(), speciesName: speciesDraft.speciesName.trim(),
       isActive: true, updatedAt: new Date().toISOString(),
     }
-    setData(prev => ({ ...prev, speciesCatalog: [...prev.speciesCatalog, entry] }))
-    setSpeciesDraft({ commonName: '', scientificName: '', className: '', orderName: '', family: '', genus: '', speciesName: '' })
-    setNotice('物種已加入本機名錄')
+    try {
+      const [saved] = await uploadSpeciesCatalogEntries([entry])
+      setData(prev => ({ ...prev, speciesCatalog: [...prev.speciesCatalog.filter(item => item.commonName.toLocaleLowerCase() !== commonName.toLocaleLowerCase()), saved] }))
+      setSpeciesDraft({ commonName: '', scientificName: '', className: '', orderName: '', family: '', genus: '', speciesName: '' })
+      setNotice('物種已加入雲端共用名錄')
+    } catch (error) { setNotice(error instanceof Error ? error.message : '物種新增失敗；雲端名錄未變更') }
   }
-  function toggleCatalogSpecies(entry: SpeciesCatalogEntry) {
-    setData(prev => ({ ...prev, speciesCatalog: prev.speciesCatalog.map(item => item.id === entry.id ? { ...item, isActive: !item.isActive, updatedAt: new Date().toISOString() } : item) }))
+  async function toggleCatalogSpecies(entry: SpeciesCatalogEntry) {
+    if (!profile || offline || !isAdmin) { setNotice('請以管理員帳號連線後再更新雲端物種名錄'); return }
+    const updated = { ...entry, isActive: !entry.isActive, updatedAt: new Date().toISOString() }
+    try {
+      const [saved] = await uploadSpeciesCatalogEntries([updated])
+      setData(prev => ({ ...prev, speciesCatalog: prev.speciesCatalog.map(item => item.commonName.toLocaleLowerCase() === entry.commonName.toLocaleLowerCase() ? saved : item) }))
+      setNotice(saved.isActive ? '物種已重新啟用' : '物種已停用')
+    } catch (error) { setNotice(error instanceof Error ? error.message : '物種狀態更新失敗；雲端名錄未變更') }
   }
   async function importSpeciesWorkbook(file?: File) {
     if (!file) return
-    if (!isAdmin) { setNotice('只有系統管理員可以匯入物種名錄'); return }
-    setNotice('正在讀取 Excel 物種名錄…')
+    if (!profile || offline || !isAdmin) { setNotice('請以管理員帳號連線後再匯入雲端物種名錄'); return }
+    setNotice('正在讀取並驗證 Excel 物種名錄…')
     try {
       const imported = parseSpeciesRows(await readFirstXlsxSheet(file))
-      const nextCatalog = [...data.speciesCatalog]
-      let added = 0
-      let updated = 0
-      const byName = new Map(nextCatalog.map((item, index) => [item.commonName.trim().toLocaleLowerCase(), index]))
       const now = new Date().toISOString()
-      for (const row of imported) {
-        const key = row.commonName.toLocaleLowerCase()
-        const existingIndex = byName.get(key)
-        if (existingIndex === undefined) {
-          byName.set(key, nextCatalog.length)
-          nextCatalog.push({ id: createId(), ...row, isActive: true, updatedAt: now })
-          added += 1
-        } else {
-          const existing = nextCatalog[existingIndex]
-          nextCatalog[existingIndex] = { ...existing, ...row, isActive: existing.isActive, updatedAt: now }
-          updated += 1
-        }
-      }
-      setData(prev => ({ ...prev, speciesCatalog: nextCatalog }))
-      setNotice('Excel 名錄匯入完成：新增 ' + added + ' 筆、更新 ' + updated + ' 筆；未出現在檔案中的既有物種會保留。')
+      const localByName = new Map(data.speciesCatalog.map(item => [item.commonName.trim().toLocaleLowerCase(), item]))
+      const entries: SpeciesCatalogEntry[] = imported.map(row => {
+        const existing = localByName.get(row.commonName.toLocaleLowerCase())
+        return existing ? {
+          ...existing,
+          ...Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value || existing[key as keyof SpeciesCatalogEntry]])) as Partial<SpeciesCatalogEntry>,
+          isActive: existing.isActive,
+          updatedAt: now,
+        } : { id: createId(), ...row, isActive: true, updatedAt: now }
+      })
+      const saved = await uploadSpeciesCatalogEntries(entries)
+      const savedByName = new Map(saved.map(item => [item.commonName.toLocaleLowerCase(), item]))
+      setData(prev => ({
+        ...prev,
+        speciesCatalog: [
+          ...prev.speciesCatalog.filter(item => !savedByName.has(item.commonName.toLocaleLowerCase())),
+          ...saved,
+        ],
+      }))
+      const added = saved.filter(item => !localByName.has(item.commonName.toLocaleLowerCase())).length
+      const updated = saved.length - added
+      setNotice('雲端物種名錄匯入完成：新增 ' + added + ' 筆、更新 ' + updated + ' 筆；未出現在檔案中的既有物種會保留。')
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Excel 名錄匯入失敗；原有物種名錄未變更')
+      setNotice(error instanceof Error ? error.message : 'Excel 名錄匯入失敗；原有雲端名錄未變更')
     }
   }
   function downloadSpeciesTemplate() {
