@@ -558,13 +558,28 @@ export async function verifyProjectCloudBackup(
     const ids = [...recordIds]
     const filter = encodeURIComponent('(' + ids.join(',') + ')')
     const [cloudPhotos, cloudHistory] = await Promise.all([
-      photoIds.size ? allRows('/rest/v1/observation_photos?select=id&observation_id=in.' + filter) : Promise.resolve([]),
+      photoIds.size ? allRows('/rest/v1/observation_photos?select=id,object_key&observation_id=in.' + filter) : Promise.resolve([]),
       historyIds.size ? allRows('/rest/v1/observation_history?select=id&observation_id=in.' + filter) : Promise.resolve([]),
     ])
-    const cloudPhotoIds = new Set(cloudPhotos.map(row => String(row.id)))
+    const cloudPhotoById = new Map(cloudPhotos.map(row => [String(row.id), row]))
     const cloudHistoryIds = new Set(cloudHistory.map(row => String(row.id)))
-    if (photos.some(photo => !cloudPhotoIds.has(photo.id))) reasons.push('部分照片資料尚未確認保存到雲端')
+    if (photos.some(photo => !cloudPhotoById.has(photo.id))) reasons.push('部分照片資料尚未確認保存到雲端')
     if (history.some(item => !cloudHistoryIds.has(item.id))) reasons.push('部分紀錄修改歷史尚未保存到雲端')
+    const photoRowsToVerify = photos.map(photo => cloudPhotoById.get(photo.id)).filter((row): row is JsonRow => !!row)
+    for (let index = 0; index < photoRowsToVerify.length; index += 5) {
+      await Promise.all(photoRowsToVerify.slice(index, index + 5).map(async row => {
+        const objectKey = String(row.object_key ?? '')
+        if (!objectKey) throw new Error('雲端照片缺少檔案索引，為避免遺失照片，本機資料未釋放')
+        const signed = await api('/storage/v1/object/sign/observation-photos/' + objectKey.split('/').map(encodeURIComponent).join('/'), {
+          method: 'POST', body: JSON.stringify({ expiresIn: 60 }),
+        })
+        const signedBody = await signed.json() as { signedURL?: string }
+        if (!signedBody.signedURL) throw new Error('雲端照片檔案尚無法確認，為避免遺失照片，本機資料未釋放')
+        const signedUrl = signedBody.signedURL.startsWith('http') ? signedBody.signedURL : BASE_URL + '/storage/v1' + signedBody.signedURL
+        const head = await fetch(signedUrl, { method: 'HEAD', headers: { apikey: ANON_KEY } })
+        if (!head.ok) throw new Error('雲端照片檔案無法讀取，為避免遺失照片，本機資料未釋放')
+      }))
+    }
   }
   return { safe: reasons.length === 0, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
 }
