@@ -32,7 +32,7 @@ insert into public.gps_track_sync_progress(track_id,last_sequence_no)
 values ('51000000-0000-4000-8000-000000000001',0);
 insert into public.attendance_events(id,user_id,event_type,recorded_at)
 values ('71000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000002','clock_in',now());
-do $ begin
+do $sync_test$ begin
  if (select count(*) from public.attendance_events) <> 1
    or not exists (select 1 from public.attendance_events where user_id=auth.uid()) then
    raise exception 'An account can only read its own attendance events';
@@ -43,7 +43,7 @@ do $ begin
    raise exception 'An account inserted attendance for another user';
  exception when insufficient_privilege then null;
  end;
-end $;
+end $sync_test$;
 insert into public.observation_photos(id,observation_id,object_key,mime_type,file_size_bytes)
 values ('81000000-0000-4000-8000-000000000001','41000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000002/41000000-0000-4000-8000-000000000001/81000000-0000-4000-8000-000000000001.jpg','image/jpeg',1024);
 insert into storage.objects(id,bucket_id,name)
@@ -57,7 +57,7 @@ values ('11000000-0000-4000-8000-000000000002','gps_track','51000000-0000-4000-8
 -- but cannot read the member's personal attendance or sync bookkeeping.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
-do $ begin
+do $sync_test$ begin
  if (select count(*) from public.observation_photos) <> 1 then raise exception 'Case member photo metadata not shared'; end if;
  if (select count(*) from storage.objects where bucket_id='observation-photos') <> 1 then raise exception 'Case member photo object not shared'; end if;
  if (select count(*) from public.gps_tracks) <> 0 then raise exception 'GPS track leaked to another account'; end if;
@@ -67,7 +67,7 @@ do $ begin
  end if;
  if (select count(*) from public.sync_idempotency) <> 0 then raise exception 'Another account can read sync idempotency rows'; end if;
  if (select count(*) from public.sync_entity_snapshots) <> 0 then raise exception 'Another account can read sync snapshots'; end if;
-end $;
+end $sync_test$;
 
 -- Outsiders cannot see case observations or private photo objects.
 set local role authenticated;
@@ -79,5 +79,5 @@ do $$ begin
  if (select count(*) from public.attendance_events) <> 0 then raise exception 'Outsider can read attendance events'; end if;
  if (select count(*) from public.sync_idempotency) <> 0 then raise exception 'Outsider can read sync idempotency rows'; end if;
  if (select count(*) from public.sync_entity_snapshots) <> 0 then raise exception 'Outsider can read sync snapshots'; end if;
-end $;
+end $sync_test$;
 rollback;
