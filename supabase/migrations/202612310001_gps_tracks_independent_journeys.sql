@@ -6,9 +6,9 @@ drop policy if exists gps_points_member_read on public.gps_track_points;
 drop policy if exists gps_points_admin_write on public.gps_track_points;
 drop policy if exists gps_progress_owner on public.gps_track_sync_progress;
 
--- Remove the obsolete case association so a track cannot accidentally be tied
--- to one project by older clients or future sync code.
-alter table public.gps_tracks drop column if exists project_id;
+-- Keep the nullable legacy project_id column for backward compatibility and
+-- to preserve existing rows. New continuous journey tracks omit this field.
+-- Access is controlled by creator_user_id, never by case membership.
 
 create policy gps_tracks_owner_read on public.gps_tracks
 for select to authenticated
