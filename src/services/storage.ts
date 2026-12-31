@@ -2423,7 +2423,7 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
   } finally { db.close() }
 }
 
-export async function bindAuthDeviceOwner(userId: string, accountName: string): Promise<void> {
+export async function bindAuthDeviceOwner(userId: string, accountName: string, nickname = accountName): Promise<void> {
   const current = await loadAuthDeviceOwner()
   if (current && current.userId !== userId) {
     throw new Error(`這台裝置的本機資料已綁定帳號「${current.accountName}」。為避免不同帳號看到彼此的未同步資料，目前不允許直接切換帳號。`)
@@ -2433,7 +2433,7 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
     : activeBrowserDatabaseName === LEGACY_BROWSER_DATABASE_NAME
   if (isLegacyWorkspace) {
     const legacyData = await loadAppData()
-    const claimedData = claimLegacyWorkspaceOwnership(legacyData, userId, accountName)
+    const claimedData = claimLegacyWorkspaceOwnership(legacyData, userId, accountName, nickname)
     if (claimedData !== legacyData) await saveAppData(claimedData)
   }
   if (current) return
