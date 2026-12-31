@@ -67,6 +67,31 @@ do $sync_test$ begin
  end if;
  if (select count(*) from public.sync_idempotency) <> 0 then raise exception 'Another account can read sync idempotency rows'; end if;
  if (select count(*) from public.sync_entity_snapshots) <> 0 then raise exception 'Another account can read sync snapshots'; end if;
+
+ -- A case administrator is not the photo owner: shared read access must not
+ -- silently grant deletion rights over another member's original photo.
+ delete from public.observation_photos
+ where id='81000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observation_photos
+     where id='81000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'A case administrator deleted another member photo metadata';
+ end if;
+ delete from storage.objects
+ where bucket_id='observation-photos'
+   and name='11000000-0000-4000-8000-000000000002/41000000-0000-4000-8000-000000000001/81000000-0000-4000-8000-000000000001.jpg';
+ if (select count(*) from storage.objects where bucket_id='observation-photos') <> 1 then
+   raise exception 'A case administrator deleted another member photo object';
+ end if;
+
+ -- Even a case administrator cannot forge an object path under another
+ -- account's user-id prefix.
+ begin
+   insert into storage.objects(id,bucket_id,name)
+   values ('91000000-0000-4000-8000-000000000002','observation-photos',
+     '11000000-0000-4000-8000-000000000001/41000000-0000-4000-8000-000000000001/forged.jpg');
+   raise exception 'A case administrator forged a photo object owner path';
+ exception when insufficient_privilege then null;
+ end;
 end $sync_test$;
 
 -- Outsiders cannot see case observations or private photo objects.
