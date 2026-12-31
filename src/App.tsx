@@ -377,8 +377,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
     setStorageBusyProjectId(project.id)
     try {
-      const remote = await downloadSupabaseProject(project.remoteId ?? project.id)
+      await saveAppData(data, { preserveGpsPoints: true })
       const latestQueue = await listSyncQueue()
+      const remote = await downloadSupabaseProject(project.remoteId ?? project.id)
       const pendingKeys = new Set(latestQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       const currentProject = data.projects.find(item => item.id === project.id)
       if (!currentProject) throw new Error('找不到本機案件資料')
@@ -426,6 +427,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setStorageBusyProjectId(project.id)
     try {
       await waitForGpsStorageIdle()
+      await saveAppData(data, { preserveGpsPoints: true })
       const latestQueue = await listSyncQueue()
       const verification = await verifyProjectCloudBackup(project, data, latestQueue)
       if (!verification.safe) {
@@ -434,7 +436,15 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       }
       const confirmed = window.confirm(`已確認雲端保存此案件的本機資料。\n\n案件：${project.name}\n調查紀錄：${verification.localRecords} 筆\n照片：${verification.localPhotos} 張\n修改歷史：${verification.localHistory} 筆\n\n釋放後只會移除此裝置的案件紀錄與照片快取，不會刪除雲端資料、案件及分區。日後仍可重新下載。\n\n確定釋放本機空間嗎？`)
       if (!confirmed) return
-      const nextData = removeProjectSurveyDataLocally(data, project.id)
+      await waitForGpsStorageIdle()
+      const latestData = await loadAppData({ includeGpsTrackPoints: false })
+      const finalQueue = await listSyncQueue()
+      const finalVerification = await verifyProjectCloudBackup(project, latestData, finalQueue)
+      if (!finalVerification.safe || finalVerification.localRecords !== verification.localRecords || finalVerification.localPhotos !== verification.localPhotos || finalVerification.localHistory !== verification.localHistory) {
+        setNotice('本機資料在確認期間有變動，為保護資料，本次沒有釋放空間。請重新檢查後再試。')
+        return
+      }
+      const nextData = removeProjectSurveyDataLocally(latestData, project.id)
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(nextData)
