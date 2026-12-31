@@ -2259,15 +2259,54 @@ export async function restoreActiveAccountWorkspace(): Promise<void> {
   const raw = localStorage.getItem(ACTIVE_WORKSPACE_KEY)
   if (!raw) return
   try {
-    const saved = JSON.parse(raw) as { userId?: unknown; nativeDatabaseName?: unknown; browserDatabaseName?: unknown }
-    if (typeof saved.userId !== 'string' || !saved.userId ||
-      typeof saved.nativeDatabaseName !== 'string' || typeof saved.browserDatabaseName !== 'string') return
+    const saved = JSON.parse(raw) as { userId?: unknown }
+    if (typeof saved.userId !== 'string' || !saved.userId.trim()) return
+
+    // The selector is stored in localStorage and is therefore not trusted.
+    // Re-read the legacy workspace owner and derive both database names from
+    // the authenticated account ID instead of accepting persisted DB names.
+    let legacyOwnerUserId: string | null = null
+    if (Capacitor.isNativePlatform()) {
+      if (activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME) {
+        activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+        nativeDatabaseReady = null
+      }
+      await initializeNativeDatabase()
+      const owners = await nativeQuery("SELECT user_id FROM auth_device_owner WHERE id = 'current'")
+      if (typeof owners[0]?.user_id === 'string') legacyOwnerUserId = owners[0].user_id as string
+    } else if (typeof indexedDB !== 'undefined') {
+      const db = await openBrowserDatabase(LEGACY_BROWSER_DATABASE_NAME)
+      try {
+        legacyOwnerUserId = await new Promise<string | null>((resolve, reject) => {
+          const transaction = db.transaction(OBJECT_STORE, 'readonly')
+          const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+          request.onsuccess = () => {
+            const value = request.result as { userId?: unknown } | undefined
+            resolve(typeof value?.userId === 'string' ? value.userId : null)
+          }
+          request.onerror = () => reject(request.error ?? new Error('無法讀取既有帳號資料'))
+        })
+      } finally { db.close() }
+    } else {
+      try {
+        const owner = JSON.parse(localStorage.getItem('log-together-device-owner-v1') ?? 'null') as { userId?: unknown } | null
+        if (typeof owner?.userId === 'string') legacyOwnerUserId = owner.userId
+      } catch { /* preserve malformed legacy data; use the isolated default only */ }
+    }
+
+    const { nativeDatabaseName, browserDatabaseName } =
+      await resolveAccountWorkspaceDatabaseNames(saved.userId, legacyOwnerUserId)
     activeWorkspaceUserId = saved.userId
-    if (activeNativeDatabaseName !== saved.nativeDatabaseName) {
-      activeNativeDatabaseName = saved.nativeDatabaseName
+    if (activeNativeDatabaseName !== nativeDatabaseName) {
+      activeNativeDatabaseName = nativeDatabaseName
       nativeDatabaseReady = null
     }
-    activeBrowserDatabaseName = saved.browserDatabaseName
+    activeBrowserDatabaseName = browserDatabaseName
+    localStorage.setItem(ACTIVE_WORKSPACE_KEY, JSON.stringify({
+      userId: saved.userId,
+      nativeDatabaseName,
+      browserDatabaseName,
+    }))
   } catch {
     // A malformed selector is ignored; the legacy workspace remains untouched.
   }
