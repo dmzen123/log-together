@@ -132,7 +132,7 @@ function observationRow(r: SurveyRecord, userId: string): JsonRow {
   }
 }
 function trackRow(t: GpsTrack, userId: string): JsonRow {
-  return { id: t.id, project_id: null, creator_user_id: userId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
+  return { id: t.id, creator_user_id: userId, name: t.name, started_at: t.startedAt, ended_at: t.endedAt, status: t.status, created_at: t.createdAt, updated_at: t.updatedAt, deleted_at: t.deletedAt ?? null }
 }
 
 function canonical(entityType: SyncQueueItem['entityType'], value: JsonRow, remote = false): JsonRow {
