@@ -1,6 +1,7 @@
 import { getSyncAccessToken } from './auth'
 import {
   loadGpsTrackPointsAfter,
+  loadGpsTrackPointCounts,
   appendGpsTrackPoints,
   loadAppData,
   saveAppData,
@@ -594,14 +595,77 @@ export async function verifyProjectCloudBackup(
   return { safe: reasons.length === 0, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
 }
 
-export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = []): Promise<RemoteWorkspace> {
+export type GpsTrackBackupVerification = { safe: boolean; reasons: string[]; localPoints: number }
+
+/** Verify local GPS points against cloud before allowing their local release. */
+export async function verifyGpsTrackCloudBackup(track: GpsTrack, queue: SyncQueueItem[]): Promise<GpsTrackBackupVerification> {
+  const reasons: string[] = []
+  if (track.status !== 'completed') reasons.push('只有已完成的 GPS 軌跡可以釋放座標')
+  if (track.localPointsReleased) reasons.push('這條軌跡的本機座標已經釋放')
+  const relatedQueue = queue.filter(item => item.entityType === 'gps_track' && item.entityId === track.id)
+  if (relatedQueue.some(item => item.status !== 'synced')) reasons.push('這條軌跡仍有待同步、失敗或衝突項目')
+  const hasSyncedQueue = relatedQueue.some(item => item.status === 'synced')
+  if (!track.remoteId && track.syncStatus !== 'synced' && !hasSyncedQueue) reasons.push('軌跡尚未確認同步完成')
+  const counts = await loadGpsTrackPointCounts()
+  const localPoints = counts.get(track.id) ?? 0
+  if (!localPoints) reasons.push('本機沒有可釋放的 GPS 座標')
+  if (reasons.length) return { safe: false, reasons, localPoints }
+
+  const encodedId = encodeURIComponent(track.id)
+  const remoteTracks = await rows('/rest/v1/gps_tracks?id=eq.' + encodedId + '&select=id')
+  if (remoteTracks.length !== 1) reasons.push('雲端找不到這條軌跡，或目前帳號沒有存取權')
+  if (!reasons.length) {
+    let afterSequenceNo = -1
+    let afterPointId = ''
+    let verifiedCount = 0
+    while (verifiedCount < localPoints) {
+      const page = await loadGpsTrackPointsAfter(track.id, afterSequenceNo, 500, afterPointId)
+      if (!page.length) { reasons.push('本機 GPS 座標讀取不完整，已停止釋放'); break }
+      for (let offset = 0; offset < page.length; offset += 100) {
+        const ids = page.slice(offset, offset + 100).map(point => point.id)
+        const filter = encodeURIComponent('(' + ids.join(',') + ')')
+        const cloudRows = await rows('/rest/v1/gps_track_points?track_id=eq.' + encodedId + '&id=in.' + filter + '&select=id')
+        const cloudIds = new Set(cloudRows.map(row => String(row.id)))
+        if (ids.some(id => !cloudIds.has(id))) reasons.push('部分 GPS 座標尚未完整保存到雲端')
+      }
+      if (reasons.length) break
+      verifiedCount += page.length
+      afterSequenceNo = page[page.length - 1].sequenceNo
+      afterPointId = page[page.length - 1].id
+    }
+    if (!reasons.length && verifiedCount !== localPoints) reasons.push('GPS 座標數量在檢查期間發生變化，請重新檢查')
+  }
+  return { safe: reasons.length === 0, reasons, localPoints }
+}
+
+/** Download one GPS track and its point pages without downloading unrelated tracks. */
+export async function downloadSupabaseTrack(trackId: string): Promise<{ track: GpsTrack; pointCount: number }> {
+  const remoteRows = await rows('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(trackId) + '&select=*&limit=1')
+  if (remoteRows.length !== 1) throw new Error('雲端找不到這條 GPS 軌跡，或目前帳號沒有存取權')
+  const row = remoteRows[0]
+  const track: GpsTrack = {
+    id: String(row.id), name: String(row.name), startedAt: String(row.started_at), endedAt: row.ended_at ? String(row.ended_at) : null,
+    status: row.status as GpsTrack['status'], remoteId: String(row.id), syncStatus: 'synced', localPointsReleased: false,
+    createdAt: String(row.created_at), updatedAt: String(row.updated_at), deletedAt: row.deleted_at ? String(row.deleted_at) : undefined,
+  }
+  const local = await loadAppData({ includeGpsTrackPoints: false })
+  if (!local.gpsTracks.some(item => item.id === track.id)) {
+    await saveAppData({ ...local, gpsTracks: [...local.gpsTracks, track] }, { preserveGpsPoints: true, skipSyncQueue: true })
+  }
+  const pointCount = await downloadTrackPoints(track.id)
+  return { track, pointCount }
+}
+
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = []): Promise<RemoteWorkspace> {
   const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
+  const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
+  const trackExclusion = excludedTracks.length ? '&id=not.in.' + encodeURIComponent('(' + excludedTracks.join(',') + ')') : ''
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
     allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc' + exclusion),
-    allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc'),
+    allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc' + trackExclusion),
     allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
     allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
@@ -636,7 +700,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     behavior: String(o.behavior_value ?? ''), notes: String(o.notes ?? ''), createdAt: String(o.created_at), updatedAt: String(o.updated_at),
     deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
   }))
-  const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
+  const gpsTracks: GpsTrack[] = trackRows.map(t => ({ id: String(t.id), name: String(t.name), startedAt: String(t.started_at), endedAt: t.ended_at ? String(t.ended_at) : null, status: t.status as GpsTrack['status'], remoteId: String(t.id), syncStatus: 'synced', localPointsReleased: false, createdAt: String(t.created_at), updatedAt: String(t.updated_at), deletedAt: t.deleted_at ? String(t.deleted_at) : undefined }))
   // Parent GPS track rows must exist locally before point pages are inserted
   // because the native SQLite GPS point table enforces a foreign key.
   const localWorkspace = await loadAppData({ includeGpsTrackPoints: false })
