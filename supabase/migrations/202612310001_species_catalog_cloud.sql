@@ -12,7 +12,7 @@ create table if not exists public.species_catalog (
   species_name text not null default '',
   is_active boolean not null default true,
   updated_at timestamptz not null default now(),
-  updated_by uuid not null default auth.uid() references auth.users(id) on delete set null
+  updated_by uuid references auth.users(id) on delete set null default auth.uid()
 );
 
 create index if not exists species_catalog_taxonomy_idx
@@ -51,13 +51,13 @@ create policy species_catalog_approved_read
 drop policy if exists species_catalog_admin_insert on public.species_catalog;
 create policy species_catalog_admin_insert
   on public.species_catalog for insert to authenticated
-  with check (public.is_species_catalog_admin());
+  with check (public.is_species_catalog_admin() and updated_by = auth.uid());
 
 drop policy if exists species_catalog_admin_update on public.species_catalog;
 create policy species_catalog_admin_update
   on public.species_catalog for update to authenticated
   using (public.is_species_catalog_admin())
-  with check (public.is_species_catalog_admin());
+  with check (public.is_species_catalog_admin() and updated_by = auth.uid());
 
 drop policy if exists species_catalog_admin_delete on public.species_catalog;
 create policy species_catalog_admin_delete
