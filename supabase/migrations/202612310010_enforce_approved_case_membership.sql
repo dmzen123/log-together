@@ -41,3 +41,145 @@ revoke all on function public.is_project_member(uuid) from public;
 revoke all on function public.is_project_admin(uuid) from public;
 grant execute on function public.is_project_member(uuid) to authenticated;
 grant execute on function public.is_project_admin(uuid) to authenticated;
+
+-- Apply the same approval gate to account-owned data that is not tied to a case.
+create or replace function public.is_approved_account()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.user_profiles
+    where user_id = auth.uid() and approval_status = 'approved'
+  );
+$$;
+revoke all on function public.is_approved_account() from public;
+grant execute on function public.is_approved_account() to authenticated;
+
+drop policy if exists gps_tracks_member_read on public.gps_tracks;
+create policy gps_tracks_member_read on public.gps_tracks for select to authenticated
+using (public.is_approved_account() and (
+  creator_user_id = auth.uid()
+  or (project_id is not null and public.is_project_member(project_id))
+));
+
+drop policy if exists gps_tracks_owner_write on public.gps_tracks;
+create policy gps_tracks_owner_write on public.gps_tracks for all to authenticated
+using (public.is_approved_account() and creator_user_id = auth.uid()
+  and (project_id is null or public.is_project_writable(project_id)))
+with check (public.is_approved_account() and creator_user_id = auth.uid()
+  and (project_id is null or public.is_project_member(project_id)));
+
+drop policy if exists gps_points_member_read on public.gps_track_points;
+create policy gps_points_member_read on public.gps_track_points for select to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.gps_tracks t where t.id = track_id
+    and (t.creator_user_id = auth.uid()
+      or (t.project_id is not null and public.is_project_member(t.project_id)))
+));
+
+drop policy if exists gps_points_admin_write on public.gps_track_points;
+create policy gps_points_admin_write on public.gps_track_points for all to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+))
+with check (public.is_approved_account() and exists (
+  select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+));
+
+drop policy if exists gps_progress_owner on public.gps_track_sync_progress;
+create policy gps_progress_owner on public.gps_track_sync_progress for all to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+))
+with check (public.is_approved_account() and exists (
+  select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+));
+
+drop policy if exists attendance_self on public.attendance_events;
+create policy attendance_self on public.attendance_events for all to authenticated
+using (public.is_approved_account() and user_id = auth.uid())
+with check (public.is_approved_account() and user_id = auth.uid());
+
+drop policy if exists sync_snapshots_self on public.sync_entity_snapshots;
+create policy sync_snapshots_self on public.sync_entity_snapshots for all to authenticated
+using (public.is_approved_account() and owner_user_id = auth.uid())
+with check (public.is_approved_account() and owner_user_id = auth.uid());
+
+drop policy if exists sync_idempotency_self on public.sync_idempotency;
+create policy sync_idempotency_self on public.sync_idempotency for all to authenticated
+using (public.is_approved_account() and user_id = auth.uid())
+with check (public.is_approved_account() and user_id = auth.uid());
+
+drop policy if exists observation_history_read_member on public.observation_history;
+create policy observation_history_read_member on public.observation_history for select to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.observations o
+  where o.id = observation_id and public.is_project_member(o.project_id)
+));
+
+drop policy if exists observation_history_insert_author on public.observation_history;
+create policy observation_history_insert_author on public.observation_history for insert to authenticated
+with check (public.is_approved_account() and editor_user_id = auth.uid() and exists (
+  select 1 from public.observations o
+  where o.id = observation_id and o.creator_user_id = auth.uid()
+    and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
+));
+
+drop policy if exists observation_photos_read_member on public.observation_photos;
+create policy observation_photos_read_member on public.observation_photos for select to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.observations o
+  where o.id = observation_id and public.is_project_member(o.project_id)
+));
+
+drop policy if exists observation_photos_write_author on public.observation_photos;
+create policy observation_photos_write_author on public.observation_photos for all to authenticated
+using (public.is_approved_account() and exists (
+  select 1 from public.observations o
+  where o.id = observation_id and o.creator_user_id = auth.uid()
+    and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
+))
+with check (public.is_approved_account() and exists (
+  select 1 from public.observations o
+  where o.id = observation_id and o.creator_user_id = auth.uid()
+    and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
+));
+
+drop policy if exists observation_photo_objects_read on storage.objects;
+create policy observation_photo_objects_read on storage.objects for select to authenticated
+using (public.is_approved_account() and bucket_id = 'observation-photos' and exists (
+  select 1 from public.observations o
+  where o.id::text = split_part(name, '/', 2) and public.is_project_member(o.project_id)
+));
+
+drop policy if exists observation_photo_objects_insert on storage.objects;
+create policy observation_photo_objects_insert on storage.objects for insert to authenticated
+with check (public.is_approved_account() and bucket_id = 'observation-photos'
+  and split_part(name, '/', 1) = auth.uid()::text and exists (
+    select 1 from public.observations o
+    where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
+      and public.is_project_member(o.project_id) and public.is_project_writable(o.project_id)
+  ));
+
+drop policy if exists observation_photo_objects_update on storage.objects;
+create policy observation_photo_objects_update on storage.objects for update to authenticated
+using (public.is_approved_account() and bucket_id = 'observation-photos'
+  and split_part(name, '/', 1) = auth.uid()::text and exists (
+    select 1 from public.observations o
+    where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
+      and public.is_project_member(o.project_id)
+  ))
+with check (public.is_approved_account() and bucket_id = 'observation-photos'
+  and split_part(name, '/', 1) = auth.uid()::text and exists (
+    select 1 from public.observations o
+    where o.id::text = split_part(name, '/', 2) and o.creator_user_id = auth.uid()
+      and public.is_project_member(o.project_id)
+  ));
+
+drop policy if exists observation_photo_objects_delete on storage.objects;
+create policy observation_photo_objects_delete on storage.objects for delete to authenticated
+using (public.is_approved_account() and bucket_id = 'observation-photos'
+  and split_part(name, '/', 1) = auth.uid()::text);
