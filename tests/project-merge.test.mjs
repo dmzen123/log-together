@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeDownloadedProject } from '../src/services/projectMerge.ts'
+import { mergeDownloadedProject, shouldAppendDownloadedProject } from '../src/services/projectMerge.ts'
 
 const project = (overrides = {}) => ({
   id: 'case-1', name: '本機案件名稱', description: '本機描述',
@@ -64,4 +64,21 @@ test('a never-synced local case is not revoked when absent from cloud', async ()
   const { revokeDownloadedProjectAccess } = await import('../src/services/projectMerge.ts')
   const local = project({ syncStatus: 'local' })
   assert.equal(revokeDownloadedProjectAccess(local, false), local)
+})
+
+
+test('pending local zone deletion is not resurrected from cloud', () => {
+  const local = project({ zones: [{ id: 'zone-kept', name: '保留', sortOrder: 0 }] })
+  const cloud = project({ zones: [
+    { id: 'zone-kept', name: '保留', sortOrder: 0 },
+    { id: 'zone-pending-delete', name: '已在本機刪除', sortOrder: 1 },
+  ] })
+  const merged = mergeDownloadedProject(local, cloud, new Set(['zone:zone-pending-delete']))
+  assert.deepEqual(merged.zones, [{ id: 'zone-kept', name: '保留', sortOrder: 0 }])
+})
+
+test('pending local project deletion is not resurrected from cloud', () => {
+  assert.equal(shouldAppendDownloadedProject('case-pending-delete', new Set(), new Set(['project:case-pending-delete'])), false)
+  assert.equal(shouldAppendDownloadedProject('case-new-cloud', new Set(), new Set()), true)
+  assert.equal(shouldAppendDownloadedProject('case-already-local', new Set(['case-already-local']), new Set()), false)
 })
