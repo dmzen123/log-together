@@ -115,7 +115,7 @@ test('rejects corrupt local ZIP headers and unsafe archive paths', async () => {
   corrupt[0] = 0
   await assert.rejects(() => validateXlsxArchive(corrupt.buffer), /工作表資料損毀/)
   await assert.rejects(() => validateXlsxArchive(makeStoredZip('../outside.xml')), /不安全的檔案路徑/)
-  await assert.rejects(() => validateXlsxArchive(makeStoredZip('folder\\\\outside.xml')), /不安全的檔案路徑/)
+  await assert.rejects(() => validateXlsxArchive(makeStoredZip('folder\\outside.xml')), /不安全的檔案路徑/)
 })
 
 test('rejects ZIP entries with excessive declared expanded size', async () => {
