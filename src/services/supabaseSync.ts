@@ -366,16 +366,21 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
 export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]): Promise<SpeciesCatalogEntry[]> {
   if (!entries.length) return []
   const userId = await currentAuthenticatedUserId()
-  const existingRows = await allRows('/rest/v1/species_catalog?select=id,common_name')
-  const existingIds = new Map(existingRows.map(row => [String(row.common_name).trim().toLocaleLowerCase(), String(row.id)]))
+  const existingRows = await allRows('/rest/v1/species_catalog?select=*')
+  const existingByName = new Map(existingRows.map(row => [String(row.common_name).trim().toLocaleLowerCase(), row]))
   const now = new Date().toISOString()
-  const payload = entries.map(entry => ({
-    id: existingIds.get(entry.commonName.trim().toLocaleLowerCase()) ?? entry.id,
-    common_name: entry.commonName.trim(), scientific_name: entry.scientificName ?? '',
-    kingdom: entry.kingdom ?? '', phylum: entry.phylum ?? '', class_name: entry.className ?? '',
-    order_name: entry.orderName ?? '', family: entry.family ?? '', genus: entry.genus ?? '',
-    species_name: entry.speciesName ?? '', is_active: entry.isActive, updated_at: now, updated_by: userId,
-  }))
+  const payload = entries.map(entry => {
+    const existing = existingByName.get(entry.commonName.trim().toLocaleLowerCase())
+    return {
+      id: existing ? String(existing.id) : entry.id,
+      common_name: entry.commonName.trim(), scientific_name: entry.scientificName || String(existing?.scientific_name ?? ''),
+      kingdom: entry.kingdom || String(existing?.kingdom ?? ''), phylum: entry.phylum || String(existing?.phylum ?? ''),
+      class_name: entry.className || String(existing?.class_name ?? ''), order_name: entry.orderName || String(existing?.order_name ?? ''),
+      family: entry.family || String(existing?.family ?? ''), genus: entry.genus || String(existing?.genus ?? ''),
+      species_name: entry.speciesName || String(existing?.species_name ?? ''),
+      is_active: entry.isActive, updated_at: now, updated_by: userId,
+    }
+  })
   await api('/rest/v1/species_catalog?on_conflict=id', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
@@ -383,7 +388,7 @@ export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]
   })
   return entries.map(entry => ({
     ...entry,
-    id: existingIds.get(entry.commonName.trim().toLocaleLowerCase()) ?? entry.id,
+    id: existingByName.get(entry.commonName.trim().toLocaleLowerCase()) ? String(existingByName.get(entry.commonName.trim().toLocaleLowerCase())?.id) : entry.id,
     updatedAt: now,
   }))
 }
