@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseSpeciesRows, validateXlsxFileSize } from '../src/services/speciesImport.ts'
+import { parseSpeciesRows, validateXlsxFileSize, validateXlsxArchive } from '../src/services/speciesImport.ts'
 
 test('parses Chinese taxonomy headings and trims imported values', () => {
   const rows = parseSpeciesRows([
@@ -53,4 +53,73 @@ test('ignores rows with blank common names even if taxonomy cells contain text',
   ])
   assert.equal(rows.length, 1)
   assert.equal(rows[0].commonName, '白頭翁')
+})
+
+
+function makeStoredZip(entryName = 'workbook.xml', payloadText = 'ok', declaredUncompressedSize) {
+  const encoder = new TextEncoder()
+  const name = encoder.encode(entryName)
+  const payload = encoder.encode(payloadText)
+  const expandedSize = declaredUncompressedSize ?? payload.length
+  const local = new Uint8Array(30 + name.length + payload.length)
+  const localView = new DataView(local.buffer)
+  localView.setUint32(0, 0x04034B50, true)
+  localView.setUint16(4, 20, true)
+  localView.setUint16(8, 0, true)
+  localView.setUint32(14, 0, true)
+  localView.setUint32(18, payload.length, true)
+  localView.setUint32(22, expandedSize, true)
+  localView.setUint16(26, name.length, true)
+  localView.setUint16(28, 0, true)
+  local.set(name, 30)
+  local.set(payload, 30 + name.length)
+
+  const central = new Uint8Array(46 + name.length)
+  const centralView = new DataView(central.buffer)
+  centralView.setUint32(0, 0x02014B50, true)
+  centralView.setUint16(4, 20, true)
+  centralView.setUint16(6, 20, true)
+  centralView.setUint16(8, 0, true)
+  centralView.setUint16(10, 0, true)
+  centralView.setUint32(16, 0, true)
+  centralView.setUint32(20, payload.length, true)
+  centralView.setUint32(24, expandedSize, true)
+  centralView.setUint16(28, name.length, true)
+  centralView.setUint16(30, 0, true)
+  centralView.setUint16(32, 0, true)
+  centralView.setUint16(34, 0, true)
+  centralView.setUint32(42, 0, true)
+  central.set(name, 46)
+
+  const end = new Uint8Array(22)
+  const endView = new DataView(end.buffer)
+  endView.setUint32(0, 0x06054B50, true)
+  endView.setUint16(8, 1, true)
+  endView.setUint16(10, 1, true)
+  endView.setUint32(12, central.length, true)
+  endView.setUint32(16, local.length, true)
+
+  const archive = new Uint8Array(local.length + central.length + end.length)
+  archive.set(local, 0)
+  archive.set(central, local.length)
+  archive.set(end, local.length + central.length)
+  return archive.buffer
+}
+
+test('accepts a structurally valid small stored ZIP archive', async () => {
+  await assert.doesNotReject(() => validateXlsxArchive(makeStoredZip()))
+})
+
+test('rejects corrupt local ZIP headers and unsafe archive paths', async () => {
+  const corrupt = new Uint8Array(makeStoredZip())
+  corrupt[0] = 0
+  await assert.rejects(() => validateXlsxArchive(corrupt.buffer), /工作表資料損毀/)
+  await assert.rejects(() => validateXlsxArchive(makeStoredZip('../outside.xml')), /不安全的檔案路徑/)
+})
+
+test('rejects ZIP entries with excessive declared expanded size', async () => {
+  await assert.rejects(
+    () => validateXlsxArchive(makeStoredZip('huge.xml', '', 20 * 1024 * 1024 + 1)),
+    /單一過大的檔案項目/,
+  )
 })
