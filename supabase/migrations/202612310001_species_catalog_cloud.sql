@@ -1,4 +1,4 @@
--- Shared species master list. Approved accounts may read; only project administrators may change it.
+-- Shared species master list. Approved accounts may read; only system administrators may change it.
 create table if not exists public.species_catalog (
   id uuid primary key default gen_random_uuid(),
   common_name text not null unique,
