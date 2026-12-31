@@ -3,17 +3,20 @@ begin;
 insert into auth.users(id,email) values
  ('11000000-0000-4000-8000-000000000001','sync-owner@test.invalid'),
  ('11000000-0000-4000-8000-000000000002','sync-member@test.invalid'),
- ('11000000-0000-4000-8000-000000000003','sync-outsider@test.invalid');
+ ('11000000-0000-4000-8000-000000000003','sync-outsider@test.invalid'),
+ ('11000000-0000-4000-8000-000000000004','sync-admin@test.invalid');
 insert into public.user_profiles(user_id,account_name,nickname,role,approval_status) values
  ('11000000-0000-4000-8000-000000000001','syncowner','Sync Owner','member','approved'),
  ('11000000-0000-4000-8000-000000000002','syncmember','Sync Member','member','approved'),
- ('11000000-0000-4000-8000-000000000003','syncoutsider','Sync Outsider','member','approved');
+ ('11000000-0000-4000-8000-000000000003','syncoutsider','Sync Outsider','member','approved'),
+ ('11000000-0000-4000-8000-000000000004','syncadmin','Sync Admin','member','approved');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
 insert into public.projects(id,name,start_date,end_date,creator_user_id)
 values ('21000000-0000-4000-8000-000000000001','Sync test case','2026-12-30','2026-12-30','11000000-0000-4000-8000-000000000001');
 select public.add_project_member('21000000-0000-4000-8000-000000000001','syncmember','member');
+select public.add_project_member('21000000-0000-4000-8000-000000000001','syncadmin','admin');
 insert into public.zones(id,project_id,name)
 values ('31000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','Sync zone');
 -- Attendance is private to the account, even inside a shared case.
@@ -52,6 +55,24 @@ insert into public.sync_idempotency(idempotency_key,user_id,entity_type,entity_i
 values ('sync-test-key','11000000-0000-4000-8000-000000000002','gps_track','51000000-0000-4000-8000-000000000001');
 insert into public.sync_entity_snapshots(owner_user_id,entity_type,entity_id,payload_json)
 values ('11000000-0000-4000-8000-000000000002','gps_track','51000000-0000-4000-8000-000000000001','{"name":"Field walk"}');
+
+-- A case administrator may read shared observations but cannot edit/delete another member's record.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000004',true);
+do $sync_test$ begin
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case administrator cannot read shared observation';
+ end if;
+ update public.observations set notes='forged by case admin'
+ where id='41000000-0000-4000-8000-000000000001';
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='') then
+   raise exception 'Case administrator edited another member observation';
+ end if;
+ delete from public.observations where id='41000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case administrator deleted another member observation';
+ end if;
+end $sync_test$;
 
 -- Case owner can read the member's photo and its private Storage object,
 -- but cannot read the member's personal attendance or sync bookkeeping.
