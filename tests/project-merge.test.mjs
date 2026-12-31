@@ -82,3 +82,12 @@ test('pending local project deletion is not resurrected from cloud', () => {
   assert.equal(shouldAppendDownloadedProject('case-new-cloud', new Set(), new Set()), true)
   assert.equal(shouldAppendDownloadedProject('case-already-local', new Set(['case-already-local']), new Set()), false)
 })
+
+
+test('cloud refresh preserves the local-only released-history marker', () => {
+  const local = project({ localDataReleased: true })
+  const cloud = project({ name: '雲端最新案件名稱' })
+  const merged = mergeDownloadedProject(local, cloud, new Set())
+  assert.equal(merged.name, '雲端最新案件名稱')
+  assert.equal(merged.localDataReleased, true)
+})
