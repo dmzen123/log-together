@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseSpeciesRows } from '../src/services/speciesImport.ts'
+import { parseSpeciesRows, validateXlsxFileSize } from '../src/services/speciesImport.ts'
 
 test('parses Chinese taxonomy headings and trims imported values', () => {
   const rows = parseSpeciesRows([
@@ -32,4 +32,25 @@ test('requires a Chinese-name column and at least one named species', () => {
 
 test('rejects duplicate common names in one workbook', () => {
   assert.throws(() => parseSpeciesRows([['中文名'], ['白頭翁'], ['白頭翁']]), /第 3 列.*重複/)
+})
+
+
+test('rejects XLSX files outside the allowed size range before reading bytes', () => {
+  assert.throws(() => validateXlsxFileSize(0), /大小不正確/)
+  assert.throws(() => validateXlsxFileSize(10 * 1024 * 1024 + 1), /超過 10 MB/)
+  assert.doesNotThrow(() => validateXlsxFileSize(1024))
+})
+
+test('rejects duplicate common names regardless of letter case', () => {
+  assert.throws(() => parseSpeciesRows([['Common Name'], ['Taiwan Barbet'], ['taiwan barbet']]), /重複/)
+})
+
+test('ignores rows with blank common names even if taxonomy cells contain text', () => {
+  const rows = parseSpeciesRows([
+    ['中文名', '學名'],
+    ['', 'Unknownus species'],
+    ['白頭翁', 'Pycnonotus sinensis'],
+  ])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].commonName, '白頭翁')
 })
