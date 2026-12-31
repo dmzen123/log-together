@@ -52,8 +52,8 @@ export function parseActiveWorkspaceUserId(raw: string): string {
 
 /**
  * Claim identity-less data created before account login by the first account
- * that binds the legacy device workspace. Named legacy authors are left
- * untouched because their identity cannot be safely inferred.
+ * that binds the legacy device workspace. Records with a different named
+ * author are left untouched because their identity cannot be safely inferred.
  */
 export function claimLegacyWorkspaceOwnership<
   P extends { creatorUserId?: string; memberAccounts?: Array<{ userId: string; nickname: string; role: string }>; members?: string[] },
