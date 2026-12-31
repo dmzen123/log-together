@@ -1478,7 +1478,15 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         const existing = localByName.get(row.commonName.toLocaleLowerCase())
         return existing ? {
           ...existing,
-          ...Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value || existing[key as keyof SpeciesCatalogEntry]])) as Partial<SpeciesCatalogEntry>,
+          commonName: row.commonName,
+          scientificName: row.scientificName || existing.scientificName,
+          kingdom: row.kingdom || existing.kingdom,
+          phylum: row.phylum || existing.phylum,
+          className: row.className || existing.className,
+          orderName: row.orderName || existing.orderName,
+          family: row.family || existing.family,
+          genus: row.genus || existing.genus,
+          speciesName: row.speciesName || existing.speciesName,
           isActive: existing.isActive,
           updatedAt: now,
         } : { id: createId(), ...row, isActive: true, updatedAt: now }
