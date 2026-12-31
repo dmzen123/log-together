@@ -781,47 +781,53 @@ export function isGpsMergePending(track: GpsTrack): boolean {
 }
 
 /** Remove only a partially-created destination track during a failed merge rollback. */
-export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
-  if (!trackId) return
-  await appDataSaveQueue
-  if (Capacitor.isNativePlatform()) {
-    await initializeNativeDatabase()
-    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
-    try {
-      await nativeRun('DELETE FROM gps_track_points WHERE track_id = ?', [trackId])
-      await nativeExecute('COMMIT')
-    } catch (error) {
-      try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
-      throw error
-    }
-    return
-  }
-  if (typeof indexedDB === 'undefined') {
-    const saved = readLegacyLocalStorage() ?? createEmptyAppData()
-    saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
-    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
-    return
-  }
-  const db = await openBrowserDatabase()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
-      const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
-      const request = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range)
-      request.onsuccess = () => {
-        const cursor = request.result
-        if (!cursor) return
-        cursor.delete()
-        cursor.continue()
+export function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
+  if (!trackId) return Promise.resolve()
+  // Serialize this deletion with saves and GPS appends. Account switching waits
+  // for this queue before changing the active database, so a rollback can never
+  // continue against the next account's workspace.
+  const write = appDataSaveQueue.then(async () => {
+    if (Capacitor.isNativePlatform()) {
+      await initializeNativeDatabase()
+      await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+      try {
+        await nativeRun('DELETE FROM gps_track_points WHERE track_id = ?', [trackId])
+        await nativeExecute('COMMIT')
+      } catch (error) {
+        try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
+        throw error
       }
-      transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to roll back partial GPS merge'))
-      transaction.onabort = () => reject(transaction.error ?? new Error('GPS merge rollback aborted'))
-    })
-  } finally {
-    db.close()
-  }
+      return
+    }
+    if (typeof indexedDB === 'undefined') {
+      const saved = readLegacyLocalStorage() ?? createEmptyAppData()
+      saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
+      if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+      localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
+      return
+    }
+    const db = await openBrowserDatabase()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
+        const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
+        const request = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range)
+        request.onsuccess = () => {
+          const cursor = request.result
+          if (!cursor) return
+          cursor.delete()
+          cursor.continue()
+        }
+        transaction.oncomplete = () => resolve()
+        transaction.onerror = () => reject(transaction.error ?? new Error('Unable to roll back partial GPS merge'))
+        transaction.onabort = () => reject(transaction.error ?? new Error('GPS merge rollback aborted'))
+      })
+    } finally {
+      db.close()
+    }
+  })
+  appDataSaveQueue = write.catch(() => undefined)
+  return write
 }
 
 export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
