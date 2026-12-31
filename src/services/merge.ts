@@ -67,3 +67,12 @@ export function mergeByIdPreservingLocal<T extends { id: string }>(local: T[], r
   }
   return merged
 }
+
+
+/** Fail closed when an update's cloud row is missing or hidden by RLS. */
+export function requireRemoteRowForUpdate<T>(rows: T[]): T {
+  if (!rows.length) {
+    throw new Error('雲端資料已不存在或目前帳號已失去存取權；為避免重新建立已刪除資料或覆蓋權限變更，已停止這筆更新。請重新下載案件確認。')
+  }
+  return rows[0]
+}
