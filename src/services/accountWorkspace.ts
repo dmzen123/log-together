@@ -35,3 +35,16 @@ export async function resolveAccountWorkspaceDatabaseNames(
     browserDatabaseName: `log-together-local-u-${suffix}`,
   }
 }
+/** Read the persisted workspace selector without silently falling back to another account. */
+export function parseActiveWorkspaceUserId(raw: string): string {
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    throw new Error('本機帳號資料索引格式錯誤')
+  }
+  if (!value || typeof value !== 'object' || typeof (value as { userId?: unknown }).userId !== 'string' || !(value as { userId: string }).userId.trim()) {
+    throw new Error('本機帳號資料索引缺少有效帳號')
+  }
+  return (value as { userId: string }).userId
+}
