@@ -2269,6 +2269,7 @@ export async function restoreActiveAccountWorkspace(): Promise<void> {
 export async function setActiveAccountWorkspace(userId: string): Promise<void> {
   if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
   if (activeWorkspaceUserId === userId) return
+  await appDataSaveQueue
 
   let legacyOwner: { userId: string; accountName: string } | null = null
   if (Capacitor.isNativePlatform()) {
@@ -2313,6 +2314,15 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
     nativeDatabaseName = `log_together_u_${suffix}`
     browserDatabaseName = `log-together-local-u-${suffix}`
   }
+  // Never carry write baselines or pending GPS errors across account boundaries.
+  lastPersistedNativeSnapshot = null
+  lastPersistedGpsPointsSource = null
+  lastPersistedGpsPointCount = 0
+  lastPersistedFirstGpsPoint = undefined
+  lastPersistedLastGpsPoint = undefined
+  lastPersistedNonGpsReferences = null
+  gpsPointAppendFailure = null
+  appDataSaveQueue = Promise.resolve()
   activeWorkspaceUserId = userId
   activeNativeDatabaseName = nativeDatabaseName
   activeBrowserDatabaseName = browserDatabaseName
