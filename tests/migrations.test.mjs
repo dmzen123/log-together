@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyLocalDatabaseSchema } from '../src/services/database/migrations.ts'
 
-function makeDatabase({ failOn, projectColumns = [{ name: 'access_revoked' }] } = {}) {
+function makeDatabase({ failOn, projectColumns = [{ name: 'access_revoked' }, { name: 'local_data_released' }] } = {}) {
   const statements = []
   return {
     statements,
@@ -58,6 +58,7 @@ test('upgrades existing projects table with access revocation without deleting c
   const db = makeDatabase({ projectColumns: [{ name: 'id' }, { name: 'archived_at' }] })
   await applyLocalDatabaseSchema(db)
   assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0')))
+  assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE projects ADD COLUMN local_data_released INTEGER NOT NULL DEFAULT 0')))
   assert.equal(db.statements.some(statement => statement.includes('DROP TABLE projects')), false)
   assert.equal(db.statements.at(-1), 'COMMIT')
 })
