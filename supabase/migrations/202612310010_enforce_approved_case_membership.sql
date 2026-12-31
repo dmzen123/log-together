@@ -58,6 +58,49 @@ $$;
 revoke all on function public.is_approved_account() from public;
 grant execute on function public.is_approved_account() to authenticated;
 
+-- A still-valid token from a disabled/pending account must not be able to
+-- reclaim or reserve a mobile device session after account access is revoked.
+create or replace function public.claim_mobile_session(p_device_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $
+declare
+  v_user_id uuid := auth.uid();
+  v_existing_device text;
+begin
+  if v_user_id is null or not public.is_approved_account()
+     or p_device_id is null or length(p_device_id) < 16 then
+    return false;
+  end if;
+
+  select device_id into v_existing_device
+  from public.user_mobile_sessions
+  where user_id = v_user_id
+  for update;
+
+  if v_existing_device is null then
+    insert into public.user_mobile_sessions(user_id, device_id)
+    values (v_user_id, p_device_id)
+    on conflict (user_id) do nothing;
+    select device_id into v_existing_device
+    from public.user_mobile_sessions where user_id = v_user_id;
+  end if;
+
+  if v_existing_device <> p_device_id then
+    return false;
+  end if;
+
+  update public.user_mobile_sessions
+  set last_seen_at = now()
+  where user_id = v_user_id and device_id = p_device_id;
+  return true;
+end;
+$;
+revoke all on function public.claim_mobile_session(text) from public;
+grant execute on function public.claim_mobile_session(text) to authenticated;
+
 drop policy if exists gps_tracks_member_read on public.gps_tracks;
 create policy gps_tracks_member_read on public.gps_tracks for select to authenticated
 using (public.is_approved_account() and (
