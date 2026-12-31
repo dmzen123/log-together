@@ -97,7 +97,7 @@ export async function signIn(accountName: string, password: string): Promise<Acc
     }
     await claimPhone(session.access_token)
     phoneClaimed = isMobileDevice
-    await bindAuthDeviceOwner(profile.userId, profile.accountName)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName, profile.nickname)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return profile
   } catch (error) {
@@ -127,7 +127,7 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
     const user = await responseJson<{ id: string }>(userResponse)
     const profile = await loadProfile(user.id, session.access_token)
     await claimPhone(session.access_token)
-    await bindAuthDeviceOwner(profile.userId, profile.accountName)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName, profile.nickname)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return { profile, offline: false }
   } catch (error) {
