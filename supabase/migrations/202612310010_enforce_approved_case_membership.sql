@@ -61,22 +61,22 @@ grant execute on function public.is_approved_account() to authenticated;
 drop policy if exists gps_tracks_member_read on public.gps_tracks;
 create policy gps_tracks_member_read on public.gps_tracks for select to authenticated
 using (public.is_approved_account() and (
-  creator_user_id = auth.uid()
+  (project_id is null and creator_user_id = auth.uid())
   or (project_id is not null and public.is_project_member(project_id))
 ));
 
 drop policy if exists gps_tracks_owner_write on public.gps_tracks;
 create policy gps_tracks_owner_write on public.gps_tracks for all to authenticated
 using (public.is_approved_account() and creator_user_id = auth.uid()
-  and (project_id is null or public.is_project_writable(project_id)))
+  and (project_id is null or (public.is_project_member(project_id) and public.is_project_writable(project_id))))
 with check (public.is_approved_account() and creator_user_id = auth.uid()
-  and (project_id is null or public.is_project_member(project_id)));
+  and (project_id is null or (public.is_project_member(project_id) and public.is_project_writable(project_id))));
 
 drop policy if exists gps_points_member_read on public.gps_track_points;
 create policy gps_points_member_read on public.gps_track_points for select to authenticated
 using (public.is_approved_account() and exists (
   select 1 from public.gps_tracks t where t.id = track_id
-    and (t.creator_user_id = auth.uid()
+    and ((t.project_id is null and t.creator_user_id = auth.uid())
       or (t.project_id is not null and public.is_project_member(t.project_id)))
 ));
 
@@ -84,18 +84,22 @@ drop policy if exists gps_points_admin_write on public.gps_track_points;
 create policy gps_points_admin_write on public.gps_track_points for all to authenticated
 using (public.is_approved_account() and exists (
   select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+    and (t.project_id is null or (public.is_project_member(t.project_id) and public.is_project_writable(t.project_id)))
 ))
 with check (public.is_approved_account() and exists (
   select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+    and (t.project_id is null or (public.is_project_member(t.project_id) and public.is_project_writable(t.project_id)))
 ));
 
 drop policy if exists gps_progress_owner on public.gps_track_sync_progress;
 create policy gps_progress_owner on public.gps_track_sync_progress for all to authenticated
 using (public.is_approved_account() and exists (
   select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+    and (t.project_id is null or (public.is_project_member(t.project_id) and public.is_project_writable(t.project_id)))
 ))
 with check (public.is_approved_account() and exists (
   select 1 from public.gps_tracks t where t.id = track_id and t.creator_user_id = auth.uid()
+    and (t.project_id is null or (public.is_project_member(t.project_id) and public.is_project_writable(t.project_id)))
 ));
 
 drop policy if exists attendance_self on public.attendance_events;
