@@ -22,6 +22,8 @@ export type Project = {
   memberAccounts?: ProjectMemberIdentity[]
   /** Set when a previously synced case is no longer visible to this account in cloud RLS. */
   accessRevoked?: boolean
+  /** Local-only marker: cloud history stays remote until the user downloads this case again. */
+  localDataReleased?: boolean
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   createdAt: string
@@ -1236,6 +1238,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
     creatorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
     memberAccounts: memberAccountsByProject.get(asString(row.id)) ?? [],
     accessRevoked: asNumber(row.access_revoked, 0) === 1,
+    localDataReleased: asNumber(row.local_data_released, 0) === 1,
     createdAt: asString(row.created_at),
     ...(typeof row.archived_at === 'string' ? { archivedAt: row.archived_at } : {}),
   }))
@@ -1379,8 +1382,8 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
     for (const project of normalized.projects) {
       await nativeRun(
         `INSERT INTO projects
-         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at, access_revoked)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at, access_revoked, local_data_released)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           project.id,
           project.name,
@@ -1393,6 +1396,7 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           project.createdAt || now,
           project.archivedAt ?? null,
           project.accessRevoked ? 1 : 0,
+          project.localDataReleased ? 1 : 0,
         ],
       )
 
@@ -1753,7 +1757,8 @@ function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: s
   const entities = new Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }>()
   const put = (type: SyncEntityType, id: string, value: unknown, updatedAt: string, deleted = false) => entities.set(type + ':' + id, { type, id, value, updatedAt, deleted })
   for (const project of data.projects) {
-    put('project', project.id, project, project.createdAt)
+    const { accessRevoked: _accessRevoked, localDataReleased: _localDataReleased, ...syncableProject } = project
+    put('project', project.id, syncableProject, project.createdAt)
     for (const zone of project.zones) put('zone', zone.id, { ...zone, projectId: project.id }, project.createdAt)
   }
   for (const record of data.records) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
