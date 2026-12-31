@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
-import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
+import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { createSecureId } from './secureId'
 
@@ -180,7 +180,16 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * The native app-state row is a compatibility bridge while the UI is migrated
  * from its original single AppData object to the normalized relational tables.
  */
-const BROWSER_DATABASE_NAME = 'log-together-local'
+const LEGACY_BROWSER_DATABASE_NAME = 'log-together-local'
+let activeBrowserDatabaseName = LEGACY_BROWSER_DATABASE_NAME
+let activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+let activeWorkspaceUserId: string | null = null
+const ACTIVE_WORKSPACE_KEY = 'log-together-active-workspace-v1'
+function scopedStorageKey(key: string): string {
+  return activeWorkspaceUserId && activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME
+    ? `${key}:${activeWorkspaceUserId}`
+    : key
+}
 const BROWSER_DATABASE_VERSION = 6
 const OBJECT_STORE = 'app'
 const GPS_POINTS_STORE = 'gps_track_points'
@@ -302,13 +311,13 @@ function normalizeAppData(value: unknown): AppData {
   }
 }
 
-function openBrowserDatabase(): Promise<IDBDatabase> {
+function openBrowserDatabase(databaseName = activeBrowserDatabaseName): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is unavailable'))
       return
     }
-    const request = indexedDB.open(BROWSER_DATABASE_NAME, BROWSER_DATABASE_VERSION)
+    const request = indexedDB.open(databaseName, BROWSER_DATABASE_VERSION)
     request.onupgradeneeded = event => {
       const db = request.result
       const transaction = request.transaction
@@ -686,7 +695,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
     }
     saved.gpsTrackPoints.push(...points)
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
+    localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
     return
   }
   const db = await openBrowserDatabase()
@@ -791,7 +800,7 @@ export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<voi
     const saved = readLegacyLocalStorage() ?? createEmptyAppData()
     saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
+    localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
     return
   }
   const db = await openBrowserDatabase()
@@ -927,7 +936,7 @@ async function writeToIndexedDB(data: AppData, preserveGpsPoints = false): Promi
 function readLegacyLocalStorage(): AppData | null {
   if (typeof localStorage === 'undefined') return null
 
-  const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
+  const raw = localStorage.getItem(scopedStorageKey(LEGACY_STORAGE_KEY))
   if (!raw) return null
 
   let parsed: unknown
@@ -974,35 +983,35 @@ async function initializeNativeDatabase(): Promise<void> {
       }
 
       const connectionIsConsistent = await nativeSQLite.checkConnectionsConsistency({
-        dbNames: [LOCAL_DATABASE_NAME],
+        dbNames: [activeNativeDatabaseName],
         openModes: ['RW'],
       })
       if (!connectionIsConsistent.result) {
         await nativeSQLite.createConnection({
-          database: LOCAL_DATABASE_NAME,
+          database: activeNativeDatabaseName,
           encrypted: true,
           mode: 'secret',
           version: LOCAL_DATABASE_VERSION,
           readonly: false,
         })
       }
-      const databaseIsOpen = await nativeSQLite.isDBOpen({ database: LOCAL_DATABASE_NAME, readonly: false })
+      const databaseIsOpen = await nativeSQLite.isDBOpen({ database: activeNativeDatabaseName, readonly: false })
       if (!databaseIsOpen.result) {
-        await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+        await nativeSQLite.open({ database: activeNativeDatabaseName, readonly: false })
       }
-      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: LOCAL_DATABASE_NAME, readonly: false })
+      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: activeNativeDatabaseName, readonly: false })
       if (!databaseIsEncrypted.result) {
         throw new Error('Native database encryption verification failed; local database was not used')
       }
       await applyLocalDatabaseSchema({
         query: async statement => nativeSQLite.query({
-          database: LOCAL_DATABASE_NAME,
+          database: activeNativeDatabaseName,
           statement,
           readonly: false,
         }),
         execute: async statement => {
           const result = await nativeSQLite.execute({
-            database: LOCAL_DATABASE_NAME,
+            database: activeNativeDatabaseName,
             statements: statement,
             transaction: false,
             readonly: false,
@@ -1024,7 +1033,7 @@ async function nativeQuery(
   values: SqlValue[] = [],
 ): Promise<Record<string, unknown>[]> {
   const result = await nativeSQLite.query({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statement,
     values,
     readonly: false,
@@ -1038,7 +1047,7 @@ async function nativeQuery(
 
 async function nativeRun(statement: string, values: SqlValue[] = []): Promise<void> {
   const result = await nativeSQLite.run({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statement,
     values,
     transaction: false,
@@ -1049,7 +1058,7 @@ async function nativeRun(statement: string, values: SqlValue[] = []): Promise<vo
 
 async function nativeExecute(statement: string): Promise<void> {
   const result = await nativeSQLite.execute({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statements: statement,
     transaction: false,
     readonly: false,
@@ -1847,11 +1856,11 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
     return
   }
   const queue = readLocalStorageSyncItems()
-  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(buildEntries(queue)))
+  localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(buildEntries(queue)))
 }
 
 function readLocalStorageSyncItems(): SyncStoreItem[] {
-  try { const raw = localStorage.getItem(SYNC_QUEUE_KEY); return raw ? JSON.parse(raw) as SyncStoreItem[] : [] } catch { return [] }
+  try { const raw = localStorage.getItem(scopedStorageKey(SYNC_QUEUE_KEY)); return raw ? JSON.parse(raw) as SyncStoreItem[] : [] } catch { return [] }
 }
 
 export async function listSyncQueue(): Promise<SyncQueueItem[]> {
@@ -2022,7 +2031,7 @@ export async function retryFailedSyncQueue(): Promise<number> {
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); const store = tx.objectStore(SYNC_STORE); for (const item of next) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('重設同步佇列失敗')) }) } finally { db.close() }
-  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next))
+  } else localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(next))
   return count
 }
 
@@ -2039,7 +2048,7 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); tx.objectStore(SYNC_STORE).put(stored); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('保存衝突資料失敗')) }) } finally { db.close() }
-  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...readLocalStorageSyncItems(), stored]))
+  } else localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify([...readLocalStorageSyncItems(), stored]))
 }
 
 export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
@@ -2111,7 +2120,7 @@ async function readAllBrowserSyncItems(): Promise<SyncStoreItem[]> {
   try { return await new Promise<SyncStoreItem[]>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readonly'), req = tx.objectStore(SYNC_STORE).getAll(); req.onsuccess = () => resolve(req.result as SyncStoreItem[]); req.onerror = () => reject(req.error ?? new Error('讀取同步資料失敗')) }) } finally { db.close() }
 }
 async function writeAllBrowserSyncItems(items: SyncStoreItem[]): Promise<void> {
-  if (activeAdapter !== 'indexeddb') { localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items)); return }
+  if (activeAdapter !== 'indexeddb') { localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(items)); return }
   const db = await openBrowserDatabase()
   try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'), store = tx.objectStore(SYNC_STORE); store.clear(); for (const item of items) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('更新同步資料失敗')) }) } finally { db.close() }
 }
@@ -2187,7 +2196,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
     }
     if (activeAdapter === 'localstorage') {
       if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
+      localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(snapshot))
       if (baselineSnapshot && !options.skipSyncQueue) await persistSyncChanges(baselineSnapshot, data)
       return
     }
@@ -2233,6 +2242,99 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   return write
 }
 
+/**
+ * Select an isolated local workspace for an authenticated account.
+ * The original database remains the legacy workspace for its existing owner;
+ * other accounts receive deterministic, separate encrypted/IndexedDB stores.
+ */
+export async function restoreActiveAccountWorkspace(): Promise<void> {
+  if (typeof localStorage === 'undefined') return
+  const raw = localStorage.getItem(ACTIVE_WORKSPACE_KEY)
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw) as { userId?: unknown; nativeDatabaseName?: unknown; browserDatabaseName?: unknown }
+    if (typeof saved.userId !== 'string' || !saved.userId ||
+      typeof saved.nativeDatabaseName !== 'string' || typeof saved.browserDatabaseName !== 'string') return
+    activeWorkspaceUserId = saved.userId
+    if (activeNativeDatabaseName !== saved.nativeDatabaseName) {
+      activeNativeDatabaseName = saved.nativeDatabaseName
+      nativeDatabaseReady = null
+    }
+    activeBrowserDatabaseName = saved.browserDatabaseName
+  } catch {
+    // A malformed selector is ignored; the legacy workspace remains untouched.
+  }
+}
+
+export async function setActiveAccountWorkspace(userId: string): Promise<void> {
+  if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
+  if (activeWorkspaceUserId === userId) return
+
+  let legacyOwner: { userId: string; accountName: string } | null = null
+  let legacyHasData = false
+  if (Capacitor.isNativePlatform()) {
+    if (activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME) {
+      activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+      nativeDatabaseReady = null
+    }
+    await initializeNativeDatabase()
+    const owners = await nativeQuery("SELECT user_id, account_name FROM auth_device_owner WHERE id = 'current'")
+    const owner = owners[0]
+    if (typeof owner?.user_id === 'string' && typeof owner.account_name === 'string') {
+      legacyOwner = { userId: owner.user_id, accountName: owner.account_name }
+    }
+    const counts = await nativeQuery('SELECT COUNT(*) AS row_count FROM app_state')
+    legacyHasData = Number(counts[0]?.row_count ?? 0) > 0
+  } else if (typeof indexedDB !== 'undefined') {
+    const db = await openBrowserDatabase(LEGACY_BROWSER_DATABASE_NAME)
+    try {
+      legacyOwner = await new Promise((resolve, reject) => {
+        const transaction = db.transaction(OBJECT_STORE, 'readonly')
+        const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+        request.onsuccess = () => {
+          const value = request.result as { userId?: unknown; accountName?: unknown } | undefined
+          resolve(value && typeof value.userId === 'string' && typeof value.accountName === 'string'
+            ? { userId: value.userId, accountName: value.accountName }
+            : null)
+        }
+        request.onerror = () => reject(request.error ?? new Error('無法讀取既有帳號資料'))
+      })
+      legacyHasData = await new Promise((resolve, reject) => {
+        const transaction = db.transaction(OBJECT_STORE, 'readonly')
+        const request = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
+        request.onsuccess = () => resolve(Boolean(request.result))
+        request.onerror = () => reject(request.error ?? new Error('無法檢查既有本機資料'))
+      })
+    } finally { db.close() }
+  } else if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('log-together-device-owner-v1')
+      if (raw) legacyOwner = JSON.parse(raw) as { userId: string; accountName: string }
+    } catch { /* preserve malformed legacy data; do not overwrite it */ }
+    legacyHasData = Boolean(localStorage.getItem(LEGACY_STORAGE_KEY))
+  }
+
+  if (legacyOwner && legacyOwner.userId !== userId && legacyHasData) {
+    // Keep the existing account's original database intact and isolate this account.
+  }
+  const useLegacyWorkspace = !legacyOwner || legacyOwner.userId === userId
+  let nativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+  let browserDatabaseName = LEGACY_BROWSER_DATABASE_NAME
+  if (!useLegacyWorkspace) {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(userId))
+    const suffix = Array.from(new Uint8Array(digest).slice(0, 16), value => value.toString(16).padStart(2, '0')).join('')
+    nativeDatabaseName = `log_together_u_${suffix}`
+    browserDatabaseName = `log-together-local-u-${suffix}`
+  }
+  activeWorkspaceUserId = userId
+  activeNativeDatabaseName = nativeDatabaseName
+  activeBrowserDatabaseName = browserDatabaseName
+  nativeDatabaseReady = null
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(ACTIVE_WORKSPACE_KEY, JSON.stringify({ userId, nativeDatabaseName, browserDatabaseName }))
+  }
+}
+
 /** Bind local workspace data to the first authenticated account on this device. */
 export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountName: string } | null> {
   if (Capacitor.isNativePlatform()) {
@@ -2244,7 +2346,7 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
       : null
   }
   if (typeof indexedDB === 'undefined') {
-    const raw = localStorage.getItem('log-together-device-owner-v1')
+    const raw = localStorage.getItem(scopedStorageKey('log-together-device-owner-v1'))
     if (!raw) return null
     try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
   }
@@ -2282,7 +2384,7 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
     return
   }
   if (typeof indexedDB === 'undefined') {
-    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+    localStorage.setItem(scopedStorageKey('log-together-device-owner-v1'), JSON.stringify({ userId, accountName }))
     return
   }
   const db = await openBrowserDatabase()
@@ -2305,7 +2407,7 @@ export async function loadAuthSessionCache(): Promise<string | null> {
     return typeof rows[0]?.payload_json === 'string' ? rows[0].payload_json as string : null
   }
   if (typeof localStorage === 'undefined') return null
-  return localStorage.getItem('log-together-auth-v1')
+  return localStorage.getItem(scopedStorageKey('log-together-auth-v1'))
 }
 
 export async function saveAuthSessionCache(payload: string | null): Promise<void> {
@@ -2324,8 +2426,8 @@ export async function saveAuthSessionCache(payload: string | null): Promise<void
     return
   }
   if (typeof localStorage === 'undefined') throw new Error('No supported session storage is available')
-  if (payload === null) localStorage.removeItem('log-together-auth-v1')
-  else localStorage.setItem('log-together-auth-v1', payload)
+  if (payload === null) localStorage.removeItem(scopedStorageKey('log-together-auth-v1'))
+  else localStorage.setItem(scopedStorageKey('log-together-auth-v1'), payload)
 }
 
 export function createId(): string {
