@@ -2271,7 +2271,6 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
   if (activeWorkspaceUserId === userId) return
 
   let legacyOwner: { userId: string; accountName: string } | null = null
-  let legacyHasData = false
   if (Capacitor.isNativePlatform()) {
     if (activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME) {
       activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
@@ -2283,12 +2282,10 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
     if (typeof owner?.user_id === 'string' && typeof owner.account_name === 'string') {
       legacyOwner = { userId: owner.user_id, accountName: owner.account_name }
     }
-    const counts = await nativeQuery('SELECT COUNT(*) AS row_count FROM app_state')
-    legacyHasData = Number(counts[0]?.row_count ?? 0) > 0
   } else if (typeof indexedDB !== 'undefined') {
     const db = await openBrowserDatabase(LEGACY_BROWSER_DATABASE_NAME)
     try {
-      legacyOwner = await new Promise((resolve, reject) => {
+      legacyOwner = await new Promise<{ userId: string; accountName: string } | null>((resolve, reject) => {
         const transaction = db.transaction(OBJECT_STORE, 'readonly')
         const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
         request.onsuccess = () => {
@@ -2299,24 +2296,14 @@ export async function setActiveAccountWorkspace(userId: string): Promise<void> {
         }
         request.onerror = () => reject(request.error ?? new Error('無法讀取既有帳號資料'))
       })
-      legacyHasData = await new Promise((resolve, reject) => {
-        const transaction = db.transaction(OBJECT_STORE, 'readonly')
-        const request = transaction.objectStore(OBJECT_STORE).get(DATA_KEY)
-        request.onsuccess = () => resolve(Boolean(request.result))
-        request.onerror = () => reject(request.error ?? new Error('無法檢查既有本機資料'))
-      })
     } finally { db.close() }
   } else if (typeof localStorage !== 'undefined') {
     try {
       const raw = localStorage.getItem('log-together-device-owner-v1')
       if (raw) legacyOwner = JSON.parse(raw) as { userId: string; accountName: string }
     } catch { /* preserve malformed legacy data; do not overwrite it */ }
-    legacyHasData = Boolean(localStorage.getItem(LEGACY_STORAGE_KEY))
   }
 
-  if (legacyOwner && legacyOwner.userId !== userId && legacyHasData) {
-    // Keep the existing account's original database intact and isolate this account.
-  }
   const useLegacyWorkspace = !legacyOwner || legacyOwner.userId === userId
   let nativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
   let browserDatabaseName = LEGACY_BROWSER_DATABASE_NAME
