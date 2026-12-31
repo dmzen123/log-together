@@ -12,6 +12,7 @@ import {
   type AttendanceEvent,
   type ObservationPhoto,
   type RecordHistory,
+  type SpeciesCatalogEntry,
 } from './storage'
 import { mergeThreeWay } from './sync'
 import type { SyncQueueItem } from './storage'
@@ -361,6 +362,32 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
   }
 }
 
+/** Upload admin-managed species rows to the shared cloud master list. */
+export async function uploadSpeciesCatalogEntries(entries: SpeciesCatalogEntry[]): Promise<SpeciesCatalogEntry[]> {
+  if (!entries.length) return []
+  const userId = await currentAuthenticatedUserId()
+  const existingRows = await allRows('/rest/v1/species_catalog?select=id,common_name')
+  const existingIds = new Map(existingRows.map(row => [String(row.common_name).trim().toLocaleLowerCase(), String(row.id)]))
+  const now = new Date().toISOString()
+  const payload = entries.map(entry => ({
+    id: existingIds.get(entry.commonName.trim().toLocaleLowerCase()) ?? entry.id,
+    common_name: entry.commonName.trim(), scientific_name: entry.scientificName ?? '',
+    kingdom: entry.kingdom ?? '', phylum: entry.phylum ?? '', class_name: entry.className ?? '',
+    order_name: entry.orderName ?? '', family: entry.family ?? '', genus: entry.genus ?? '',
+    species_name: entry.speciesName ?? '', is_active: entry.isActive, updated_at: now, updated_by: userId,
+  }))
+  await api('/rest/v1/species_catalog?on_conflict=id', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(payload),
+  })
+  return entries.map(entry => ({
+    ...entry,
+    id: existingIds.get(entry.commonName.trim().toLocaleLowerCase()) ?? entry.id,
+    updatedAt: now,
+  }))
+}
+
 export type RemoteWorkspace = {
   projects: Project[]
   records: SurveyRecord[]
@@ -368,6 +395,7 @@ export type RemoteWorkspace = {
   gpsTracks: GpsTrack[]
   photos: ObservationPhoto[]
   recordHistory: RecordHistory[]
+  speciesCatalog: SpeciesCatalogEntry[]
   gpsPointCount: number
 }
 async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
@@ -414,7 +442,7 @@ async function downloadTrackPoints(trackId: string): Promise<number> {
   return pointCount
 }
 export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
-  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, historyRows, memberRows] = await Promise.all([
+  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, photoRows, historyRows, memberRows, speciesRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
     allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc'),
@@ -423,6 +451,7 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
     allRows('/rest/v1/observation_photos?select=*&order=created_at.asc,id.asc'),
     allRows('/rest/v1/observation_history?select=*&order=changed_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
+    allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
   ])
   const projects: Project[] = projectRows.map(p => ({
     id: String(p.id), name: String(p.name), startDate: String(p.start_date), endDate: String(p.end_date),
@@ -465,5 +494,11 @@ export async function downloadSupabaseWorkspace(): Promise<RemoteWorkspace> {
   }
   let gpsPointCount = 0
   for (const track of trackRows) gpsPointCount += await downloadTrackPoints(String(track.id))
-  return { projects, records, attendanceEvents, gpsTracks, photos, recordHistory, gpsPointCount }
+  const speciesCatalog: SpeciesCatalogEntry[] = speciesRows.map(row => ({
+    id: String(row.id), commonName: String(row.common_name), scientificName: String(row.scientific_name ?? ''),
+    kingdom: String(row.kingdom ?? ''), phylum: String(row.phylum ?? ''), className: String(row.class_name ?? ''),
+    orderName: String(row.order_name ?? ''), family: String(row.family ?? ''), genus: String(row.genus ?? ''),
+    speciesName: String(row.species_name ?? ''), isActive: row.is_active !== false, updatedAt: String(row.updated_at),
+  }))
+  return { projects, records, attendanceEvents, gpsTracks, photos, recordHistory, speciesCatalog, gpsPointCount }
 }
