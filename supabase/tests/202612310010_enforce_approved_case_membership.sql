@@ -51,6 +51,9 @@ begin
   if (select count(*) from public.attendance_events) <> 0 then
     raise exception 'Disabled account can still read personal attendance data';
   end if;
+  if public.claim_mobile_session('disabled-account-device-0001') then
+    raise exception 'Disabled account can still claim a mobile session';
+  end if;
 end
 $$;
 
@@ -68,6 +71,9 @@ begin
   end if;
   if (select count(*) from public.projects) <> 0 then
     raise exception 'Pending case member can still read project data';
+  end if;
+  if public.claim_mobile_session('pending-account-device-0001') then
+    raise exception 'Pending account can still claim a mobile session';
   end if;
 end
 $$;
