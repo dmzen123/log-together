@@ -335,7 +335,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
             localProjectIds.add(cloud.id)
           }
         }
-        const records = [...current.records]
+        const releasedProjectSet = new Set(releasedProjectIds)
+        const releasedRecordIds = new Set(current.records.filter(record => releasedProjectSet.has(record.projectId)).map(record => record.id))
+        const records = current.records.filter(record => !releasedProjectSet.has(record.projectId))
         for (const cloud of remote.records) {
           const index = records.findIndex(local => local.id === cloud.id)
           if (index < 0) records.push(cloud)
@@ -349,9 +351,9 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         }
         const attendanceEvents = [...current.attendanceEvents]
         for (const cloud of remote.attendanceEvents) if (!attendanceEvents.some(local => local.id === cloud.id)) attendanceEvents.push(cloud)
-        const photos = [...current.photos]
+        const photos = current.photos.filter(photo => !releasedRecordIds.has(photo.observationId))
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
-        const recordHistory = mergeByIdPreservingLocal(current.recordHistory, remote.recordHistory)
+        const recordHistory = mergeByIdPreservingLocal(current.recordHistory.filter(item => !releasedRecordIds.has(item.recordId)), remote.recordHistory)
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos, recordHistory, speciesCatalog: remote.speciesCatalog.length ? remote.speciesCatalog : current.speciesCatalog }
       })
       const downloadedPointCounts = await loadGpsTrackPointCounts()
