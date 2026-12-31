@@ -376,6 +376,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法下載案件歷史資料'); return }
     if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
     setStorageBusyProjectId(project.id)
+    downloadRunningRef.current = true
+    setSyncDownloadRunning(true)
     try {
       await saveAppData(data, { preserveGpsPoints: true })
       const latestQueue = await listSyncQueue()
@@ -414,7 +416,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setNotice(`已下載「${remote.project.name}」：${remote.records.length} 筆調查紀錄、${remote.photos.length} 張照片及 ${remote.recordHistory.length} 筆修改歷史。`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '下載案件歷史資料失敗')
-    } finally { setStorageBusyProjectId('') }
+    } finally { downloadRunningRef.current = false; setSyncDownloadRunning(false); setStorageBusyProjectId('') }
   }
 
   const releaseProjectLocalData = async (project: Project) => {
@@ -425,6 +427,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     const localHistory = data.recordHistory.filter(item => recordIds.has(item.recordId))
     if (!recordIds.size && !localPhotos.length && !localHistory.length) { setNotice('此案件目前沒有可釋放的本機歷史資料'); return }
     setStorageBusyProjectId(project.id)
+    downloadRunningRef.current = true
+    setSyncDownloadRunning(true)
     try {
       await waitForGpsStorageIdle()
       await saveAppData(data, { preserveGpsPoints: true })
@@ -452,7 +456,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setNotice(`已釋放「${project.name}」的本機歷史資料；雲端備份仍完整保留，可隨時重新下載。`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '釋放本機空間失敗；原始資料仍保留')
-    } finally { setStorageBusyProjectId('') }
+    } finally { downloadRunningRef.current = false; setSyncDownloadRunning(false); setStorageBusyProjectId('') }
   }
 
   useEffect(() => {
