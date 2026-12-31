@@ -80,7 +80,7 @@ function normalizeZipPath(path: string): string {
   return parts.join('/')
 }
 
-const MAX_XLSX_FILE_BYTES = 10 * 1024 * 1024
+const MAX_XLSX_FILE_BYTES = 20 * 1024 * 1024
 const MAX_ZIP_ENTRIES = 2000
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
@@ -88,7 +88,7 @@ const MAX_COMPRESSION_RATIO = 200
 
 export function validateXlsxFileSize(size: number): void {
   if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_XLSX_FILE_BYTES) {
-    throw new Error('Excel 檔案大小不正確或超過 10 MB 限制')
+    throw new Error('Excel 檔案大小不正確或超過 20 MB 限制')
   }
 }
 
@@ -129,7 +129,7 @@ async function inflateRawLimited(compressed: Uint8Array, maximum: number): Promi
 async function readZipEntries(buffer: ArrayBuffer): Promise<Map<string, Uint8Array>> {
   const bytes = new Uint8Array(buffer)
   const view = new DataView(buffer)
-  if (bytes.length < 22 || bytes.length > MAX_XLSX_FILE_BYTES) throw new Error('Excel 檔案大小不正確或超過 10 MB 限制')
+  if (bytes.length < 22 || bytes.length > MAX_XLSX_FILE_BYTES) throw new Error('Excel 檔案大小不正確或超過 20 MB 限制')
   let endOffset = -1
   const searchStart = Math.max(0, bytes.length - 65_557)
   for (let offset = bytes.length - 22; offset >= searchStart; offset -= 1) {
