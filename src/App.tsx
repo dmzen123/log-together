@@ -10,7 +10,7 @@ import type { AccountProfile } from './services/auth'
 import { createSupabaseSyncTransport, downloadSupabaseWorkspace } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
-import { mergeDownloadedProject } from './services/projectMerge'
+import { mergeDownloadedProject, revokeDownloadedProjectAccess } from './services/projectMerge'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -293,7 +293,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         const remoteProjects = new Map(remote.projects.map(item => [item.id, item]))
         const projects = current.projects.map(local => {
           const cloud = remoteProjects.get(local.id)
-          return cloud ? mergeDownloadedProject(local, cloud, pendingKeys) : local
+          if (cloud) return { ...mergeDownloadedProject(local, cloud, pendingKeys), accessRevoked: false }
+          const hasSyncedBefore = !!local.remoteId || local.syncStatus === 'synced'
+            || syncQueue.some(item => item.entityType === 'project' && item.entityId === local.id && item.status === 'synced')
+          return revokeDownloadedProjectAccess(local, hasSyncedBefore)
         })
         for (const cloud of remote.projects) if (!projects.some(local => local.id === cloud.id)) projects.push(cloud)
         const records = [...current.records]
@@ -352,7 +355,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     window.addEventListener('online', resume)
     return () => window.removeEventListener('online', resume)
   }, [profile?.userId, offline])
-  const hasProjectAccess = (project: Project) => !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true
+  const hasProjectAccess = (project: Project) => !project.accessRevoked && (!profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true)
   const projects = data.projects.filter(hasProjectAccess)
   const activeProjects = projects.filter(project => !project.archivedAt)
   const visibleProjects = projects.filter(project => showArchivedProjects ? !!project.archivedAt : !project.archivedAt).sort((a, b) => projectSortDate(b).localeCompare(projectSortDate(a)) || b.createdAt.localeCompare(a.createdAt))
