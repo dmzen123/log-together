@@ -46,6 +46,7 @@ export type SurveyRecord = {
   longitude?: number | null
   gpsAccuracyM?: number | null
   altitudeM?: number | null
+  altitudeRange?: string
   direction?: string
   surveyDate: string
   surveyTime: string
@@ -248,8 +249,8 @@ const defaultData: AppData = {
   gpsTracks: [],
   gpsTrackPoints: [],
   speciesCatalog: [],
-  habitats: ['森林', '草生地', '農地', '水域', '建成環境', '其他'],
-  behaviors: ['取食', '休息', '移動', '飛行', '鳴叫', '繁殖', '其他'],
+  habitats: ['樹林', '灌叢', '荒地', '草生地', '農地', '空中', '電線', '人工建築', '灘地', '魚塭', '溝渠', '水域環境', '其他'],
+  behaviors: ['停棲', '覓食', '鳴叫', '飛行', '移動', '游水', '其他'],
 }
 
 export function createEmptyAppData(): AppData {
@@ -289,7 +290,7 @@ function normalizeAppData(value: unknown): AppData {
             : ['目前使用者'],
         }
       }),
-    records: records.map(record => ({ ...record, syncStatus: record.syncStatus ?? 'local' })),
+    records: records.map(record => ({ ...record, altitudeRange: typeof record.altitudeRange === 'string' ? record.altitudeRange : '', syncStatus: record.syncStatus ?? 'local' })),
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
