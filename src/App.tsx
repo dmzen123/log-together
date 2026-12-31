@@ -315,7 +315,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     downloadRunningRef.current = true
     setSyncDownloadRunning(true)
     try {
-      const remote = await downloadSupabaseWorkspace()
+      const releasedProjectIds = data.projects.filter(project => project.localDataReleased && !project.accessRevoked).map(project => project.id)
+      const remote = await downloadSupabaseWorkspace(releasedProjectIds)
       const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       skipNextSyncQueueSaveRef.current = true
       setData(current => {
@@ -357,7 +358,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       gpsPointCountsRef.current = downloadedPointCounts
       setGpsPointCounts(downloadedPointCounts)
       if (page === 'projects') await refreshAttendanceGaps()
-      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。`)
+      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。${releasedProjectIds.length ? ' 另有 ' + releasedProjectIds.length + ' 個已釋放歷史案件維持雲端存放。' : ''}`)
       downloadResumeRef.current = false
       await refreshSyncStatus()
     } catch (error) {
@@ -385,7 +386,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const pendingKeys = new Set(latestQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       const currentProject = data.projects.find(item => item.id === project.id)
       if (!currentProject) throw new Error('找不到本機案件資料')
-      const mergedProject = { ...mergeDownloadedProject(currentProject, remote.project, pendingKeys), accessRevoked: false }
+      const mergedProject = { ...mergeDownloadedProject(currentProject, remote.project, pendingKeys), accessRevoked: false, localDataReleased: false }
       const localCaseRecords = data.records.filter(record => record.projectId === project.id)
       const localRecordById = new Map(localCaseRecords.map(record => [record.id, record]))
       const remoteRecordIds = new Set(remote.records.map(record => record.id))
@@ -448,7 +449,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('本機資料在確認期間有變動，為保護資料，本次沒有釋放空間。請重新檢查後再試。')
         return
       }
-      const nextData = removeProjectSurveyDataLocally(latestData, project.id)
+      const releasedData = removeProjectSurveyDataLocally(latestData, project.id)
+      const nextData: AppData = { ...releasedData, projects: releasedData.projects.map(item => item.id === project.id ? { ...item, localDataReleased: true } : item) }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(nextData)
