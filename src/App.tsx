@@ -1079,7 +1079,19 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   async function exportLocalBackup() {
     await waitForGpsStorageIdle()
-    const backupData = structuredClone({ ...data, gpsTracks: data.gpsTracks.filter(track => !isGpsMergePending(track)), gpsTrackPoints: [] })
+    const backupProjects = data.projects.filter(hasProjectAccess)
+    const backupProjectIds = new Set(backupProjects.map(project => project.id))
+    const backupRecords = data.records.filter(record => backupProjectIds.has(record.projectId))
+    const backupRecordIds = new Set(backupRecords.map(record => record.id))
+    const backupData = structuredClone({
+      ...data,
+      projects: backupProjects,
+      records: backupRecords,
+      photos: data.photos.filter(photo => backupRecordIds.has(photo.observationId)),
+      recordHistory: data.recordHistory.filter(history => backupRecordIds.has(history.recordId)),
+      gpsTracks: data.gpsTracks.filter(track => !isGpsMergePending(track)),
+      gpsTrackPoints: [],
+    })
     setNotice('正在逐批讀取所有 GPS 座標並建立完整備份，請勿關閉程式。')
     try {
       const cutoffs = await Promise.all(backupData.gpsTracks.map(track => loadGpsTrackLastPoint(track.id)))
