@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveAccountWorkspaceDatabaseNames } from '../src/services/accountWorkspace.ts'
+import { parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from '../src/services/accountWorkspace.ts'
 
 test('first account keeps the legacy local workspace', async () => {
   assert.deepEqual(
@@ -39,4 +39,15 @@ test('rejects an empty account identifier before selecting a workspace', async (
     resolveAccountWorkspaceDatabaseNames('  ', null),
     /無法識別登入帳號/,
   )
+})
+
+
+test('valid account workspace selector restores its account identity', () => {
+  assert.equal(parseActiveWorkspaceUserId(JSON.stringify({ userId: 'user-b', nativeDatabaseName: 'tampered' })), 'user-b')
+})
+
+test('malformed or empty account workspace selectors are rejected', () => {
+  assert.throws(() => parseActiveWorkspaceUserId('{broken'), /資料索引格式錯誤/)
+  assert.throws(() => parseActiveWorkspaceUserId(JSON.stringify({ nativeDatabaseName: 'log_together' })), /缺少有效帳號/)
+  assert.throws(() => parseActiveWorkspaceUserId(JSON.stringify({ userId: '  ' })), /缺少有效帳號/)
 })
