@@ -1,5 +1,5 @@
 /**
- * LOG TOGETHER local relational schema, version 3.
+ * LOG TOGETHER local relational schema, version 4.
  *
  * This file intentionally contains SQL only. It is compiled and reviewed in the
  * web build, but is not executed by the browser adapter. The native SQLite
