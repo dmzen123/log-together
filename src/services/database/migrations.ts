@@ -78,6 +78,15 @@ export async function applyLocalDatabaseSchema(
       }
     }
 
+    // Persist cloud access revocation on existing local installations without dropping case data.
+    if (database.query) {
+      const projectColumns = await database.query('PRAGMA table_info(projects)')
+      const names = new Set((projectColumns.values ?? []).map(row => String(row.name)))
+      if (!names.has('access_revoked')) {
+        await database.execute('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0 CHECK (access_revoked IN (0, 1))')
+      }
+    }
+
     // Upgrade the original membership role constraint without losing existing rows.
     // Older installations allowed only 'creator' and 'member'; the current
     // account model also needs multiple case administrators.
