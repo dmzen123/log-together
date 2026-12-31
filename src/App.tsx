@@ -12,7 +12,7 @@ import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabas
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
-import { countProjectLocalData, removeProjectSurveyDataLocally } from './services/projectLocalData'
+import { countProjectLocalData, markProjectDataPresent, removeProjectSurveyDataLocally } from './services/projectLocalData'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
 const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation')
@@ -1756,14 +1756,14 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const before = { ...existing }; delete before.deletedAt
       const after = { ...updated }; delete after.deletedAt
       const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: editingRecordId }))
-      setData(prev => ({ ...prev, records: prev.records.map(r => r.id === editingRecordId ? updated : r), photos: [...prev.photos.filter(photo => photo.observationId !== editingRecordId), ...savedPhotos], recordHistory: [...prev.recordHistory, { id: createId(), recordId: editingRecordId, changedAt: now, before, after }] }))
+      setData(prev => ({ ...markProjectDataPresent(prev, selectedProject.id), records: prev.records.map(r => r.id === editingRecordId ? updated : r), photos: [...prev.photos.filter(photo => photo.observationId !== editingRecordId), ...savedPhotos], recordHistory: [...prev.recordHistory, { id: createId(), recordId: editingRecordId, changedAt: now, before, after }] }))
       setNotice('調查紀錄已更新，修改歷史已保存')
       setRecordForm(false)
       return true
     } else {
       const record: SurveyRecord = { id: createId(), projectId: selectedProject.id, zoneId: selectedZone.id, ...(profile ? { authorUserId: profile.userId, authorNicknameSnapshot: profile.nickname } : {}), ...savedDraft, species: recordDraft.species.trim(), count: amount, createdAt: now, updatedAt: now }
       const savedPhotos = recordPhotoDraft.map(photo => ({ ...photo, observationId: record.id }))
-      setData(prev => ({ ...prev, records: [record, ...prev.records], photos: [...prev.photos, ...savedPhotos] }))
+      setData(prev => ({ ...markProjectDataPresent(prev, selectedProject.id), records: [record, ...prev.records], photos: [...prev.photos, ...savedPhotos] }))
       setNotice('調查紀錄已保存到此瀏覽器')
       // 新增紀錄後留在同一個分區，準備輸入下一筆；日期與時間重新讀取。
         setRecordDraft({ species: '', count: '1', latitude: null, longitude: null, gpsAccuracyM: null, altitudeM: null, altitudeRange: '', direction: '', habitatOther: '', behaviorOther: '', directionOther: '', surveyDate: todayISO(), surveyTime: nowTime(), habitat: '', behavior: '', notes: '' })
@@ -1783,7 +1783,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     if (!canEditRecord(record)) { setNotice('只能刪除自己建立的調查紀錄；案件管理員也不能刪除其他人的紀錄'); return }
     if (!window.confirm(`確定刪除「${record.species}」這筆調查紀錄？刪除後會在 24 小時內保留，之後自動清除。`)) return
     const deletedAt = new Date().toISOString()
-    setData(prev => ({ ...prev, records: prev.records.map(r => r.id === record.id ? { ...r, deletedAt } : r) }))
+    setData(prev => ({ ...markProjectDataPresent(prev, project.id), records: prev.records.map(r => r.id === record.id ? { ...r, deletedAt } : r) }))
     setNotice('紀錄已刪除，將保留最多 24 小時後清除')
   }
   function showRecordHistory(record: SurveyRecord) {
