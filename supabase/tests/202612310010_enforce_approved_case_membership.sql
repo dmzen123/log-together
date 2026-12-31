@@ -105,7 +105,7 @@ $$;
 
 -- GPS tracks tied to a case must not remain visible to a removed member,
 -- and all writes must stop when the case is completed or membership is revoked.
-do $
+do $gps$
 declare
   track_read text;
   track_using text;
@@ -149,5 +149,5 @@ begin
     raise exception 'GPS sync progress writes are missing membership or active-case checks';
   end if;
 end
-$;
+$gps$;
 rollback;
