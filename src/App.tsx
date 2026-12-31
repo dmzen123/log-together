@@ -1084,6 +1084,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   function toggleMergeTrack(track: GpsTrack) {
     if (track.status !== 'completed') return
+    if (track.localPointsReleased) { setNotice('這條軌跡的座標已釋放到雲端，請先下載座標再合併'); return }
     setMergeTrackIds(prev => prev.includes(track.id)
       ? prev.filter(id => id !== track.id)
       : prev.length < 2 ? [...prev, track.id] : [prev[1], track.id])
@@ -1214,7 +1215,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
 
   async function exportGpsTrack(track: GpsTrack, format: 'gpx' | 'kml') {
     const pointCount = gpsPointCounts.get(track.id) ?? 0
-    if (!pointCount) { setNotice('這條軌跡沒有 GPS 座標，無法匯出'); return }
+    if (!pointCount) { setNotice(track.localPointsReleased ? '這條軌跡的座標已釋放到雲端，請先下載座標再匯出' : '這條軌跡沒有 GPS 座標，無法匯出'); return }
     setNotice(`正在分批匯出 ${pointCount.toLocaleString('zh-TW')} 個 GPS 座標…`)
     const parts: BlobPart[] = []
     parts.push(format === 'gpx'
