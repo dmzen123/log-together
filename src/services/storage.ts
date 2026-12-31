@@ -79,6 +79,8 @@ export type GpsTrack = {
   status: 'recording' | 'paused' | 'completed' | 'deleted'
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
+  /** Local-only marker: GPS points remain in cloud and are downloaded on demand. */
+  localPointsReleased?: boolean
   createdAt: string
   updatedAt: string
   deletedAt?: string
@@ -319,7 +321,7 @@ function normalizeAppData(value: unknown): AppData {
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
     recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
-    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local' })) : [],
+    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local', localPointsReleased: track.localPointsReleased ?? false })) : [],
     gpsTrackPoints: Array.isArray(parsed.gpsTrackPoints) ? parsed.gpsTrackPoints : [],
     speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
@@ -1304,6 +1306,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
       id: asString(row.id), name: asString(row.name), startedAt: asString(row.started_at),
       endedAt: typeof row.ended_at === 'string' ? row.ended_at : null,
       status: row.status === 'paused' || row.status === 'completed' || row.status === 'deleted' ? row.status : 'recording',
+      localPointsReleased: asNumber(row.local_points_released, 0) === 1,
       createdAt: asString(row.created_at), updatedAt: asString(row.updated_at),
       ...(typeof row.deleted_at === 'string' ? { deletedAt: row.deleted_at } : {}),
     })),
@@ -1433,12 +1436,13 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
       for (const track of normalized.gpsTracks) {
         await nativeRun(
           `INSERT INTO gps_tracks
-           (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
-           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+           (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, local_points_released, created_at, updated_at, deleted_at)
+           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name, started_at = excluded.started_at, ended_at = excluded.ended_at,
-             status = excluded.status, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
-          [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
+             status = excluded.status, local_points_released = excluded.local_points_released,
+             updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+          [track.id, track.name, track.startedAt, track.endedAt, track.status, track.localPointsReleased ? 1 : 0, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
         )
       }
       if (!preserveGpsPoints) {
