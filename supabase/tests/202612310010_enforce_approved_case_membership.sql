@@ -72,4 +72,35 @@ begin
 end
 $$;
 
+-- Storage object mutations must follow the same ownership, membership, and
+-- active-case gate as observation-photo metadata mutations.
+do $
+declare
+  update_using text;
+  update_check text;
+  delete_using text;
+begin
+  select qual, with_check into update_using, update_check
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects'
+    and policyname = 'observation_photo_objects_update';
+
+  select qual into delete_using
+  from pg_policies
+  where schemaname = 'storage' and tablename = 'objects'
+    and policyname = 'observation_photo_objects_delete';
+
+  if update_using is null or update_check is null or delete_using is null then
+    raise exception 'Expected observation photo storage policies are missing';
+  end if;
+  if update_using not like '%is_project_member%' or update_using not like '%is_project_writable%'
+     or update_check not like '%is_project_member%' or update_check not like '%is_project_writable%' then
+    raise exception 'Photo object update policy is missing membership or active-case checks';
+  end if;
+  if delete_using not like '%is_project_member%' or delete_using not like '%is_project_writable%' then
+    raise exception 'Photo object delete policy is missing membership or active-case checks';
+  end if;
+end
+$;
+
 rollback;
