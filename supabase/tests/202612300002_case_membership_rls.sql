@@ -49,6 +49,14 @@ do $case$ begin
   exception when raise_exception then
     if sqlerrm = 'A case admin created a second owner' then raise; end if;
   end;
+  begin
+    update public.projects
+      set creator_user_id = '10000000-0000-4000-8000-000000000002'
+      where id = '20000000-0000-4000-8000-000000000001';
+    raise exception 'A case admin transferred the original creator identity';
+  exception when raise_exception then
+    if sqlerrm = 'A case admin transferred the original creator identity' then raise; end if;
+  end;
 end $case$;
 
 do $$ declare affected integer; begin
