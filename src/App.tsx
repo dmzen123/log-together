@@ -316,7 +316,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setSyncDownloadRunning(true)
     try {
       const releasedProjectIds = data.projects.filter(project => project.localDataReleased && !project.accessRevoked).map(project => project.id)
-      const remote = await downloadSupabaseWorkspace(releasedProjectIds)
+      const releasedTrackIds = data.gpsTracks.filter(track => track.localPointsReleased && track.status !== 'deleted').map(track => track.id)
+      const remote = await downloadSupabaseWorkspace(releasedProjectIds, releasedTrackIds)
       const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       skipNextSyncQueueSaveRef.current = true
       setData(current => {
@@ -360,7 +361,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       gpsPointCountsRef.current = downloadedPointCounts
       setGpsPointCounts(downloadedPointCounts)
       if (page === 'projects') await refreshAttendanceGaps()
-      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。${releasedProjectIds.length ? ' 另有 ' + releasedProjectIds.length + ' 個已釋放歷史案件維持雲端存放。' : ''}`)
+      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${remote.records.length} 筆調查紀錄、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。${releasedProjectIds.length ? ' 另有 ' + releasedProjectIds.length + ' 個已釋放歷史案件、' + releasedTrackIds.length + ' 條已釋放 GPS 軌跡維持雲端存放。' : releasedTrackIds.length ? ' 另有 ' + releasedTrackIds.length + ' 條已釋放 GPS 軌跡維持雲端存放。' : ''}`)
       downloadResumeRef.current = false
       await refreshSyncStatus()
     } catch (error) {
