@@ -100,7 +100,9 @@ function requireZipRange(offset: number, length: number, total: number, label: s
 
 async function inflateRawLimited(compressed: Uint8Array, maximum: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') throw new Error('此裝置瀏覽器不支援 Excel 解壓縮，請改用較新的 Chrome 或 Edge')
-  const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+  const compressedBuffer = new ArrayBuffer(compressed.byteLength)
+  new Uint8Array(compressedBuffer).set(compressed)
+  const stream = new Blob([compressedBuffer]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
