@@ -18,6 +18,7 @@ import {
 } from './storage'
 import { mergeThreeWay } from './sync'
 import { getProjectReleaseBlockers } from './projectLocalData'
+import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
 import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
 
@@ -599,16 +600,9 @@ export type GpsTrackBackupVerification = { safe: boolean; reasons: string[]; loc
 
 /** Verify local GPS points against cloud before allowing their local release. */
 export async function verifyGpsTrackCloudBackup(track: GpsTrack, queue: SyncQueueItem[]): Promise<GpsTrackBackupVerification> {
-  const reasons: string[] = []
-  if (track.status !== 'completed') reasons.push('只有已完成的 GPS 軌跡可以釋放座標')
-  if (track.localPointsReleased) reasons.push('這條軌跡的本機座標已經釋放')
-  const relatedQueue = queue.filter(item => item.entityType === 'gps_track' && item.entityId === track.id)
-  if (relatedQueue.some(item => item.status !== 'synced')) reasons.push('這條軌跡仍有待同步、失敗或衝突項目')
-  const hasSyncedQueue = relatedQueue.some(item => item.status === 'synced')
-  if (!track.remoteId && track.syncStatus !== 'synced' && !hasSyncedQueue) reasons.push('軌跡尚未確認同步完成')
   const counts = await loadGpsTrackPointCounts()
   const localPoints = counts.get(track.id) ?? 0
-  if (!localPoints) reasons.push('本機沒有可釋放的 GPS 座標')
+  const reasons = getGpsTrackReleaseBlockers(track, queue, localPoints)
   if (reasons.length) return { safe: false, reasons, localPoints }
 
   const encodedId = encodeURIComponent(track.id)
