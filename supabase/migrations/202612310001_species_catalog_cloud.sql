@@ -12,7 +12,7 @@ create table if not exists public.species_catalog (
   species_name text not null default '',
   is_active boolean not null default true,
   updated_at timestamptz not null default now(),
-  updated_by uuid references auth.users(id) on delete set null
+  updated_by uuid not null default auth.uid() references auth.users(id) on delete set null
 );
 
 create index if not exists species_catalog_taxonomy_idx
@@ -33,7 +33,7 @@ as $$
     from public.user_profiles up
     where up.user_id = auth.uid()
       and up.approval_status = 'approved'
-      and up.role in ('system_admin', 'regional_admin')
+      and up.role = 'system_admin'
   );
 $$;
 
