@@ -56,3 +56,12 @@ export function getProjectReleaseBlockers(project: Project, data: AppData, queue
   if (!counts.records && !counts.photos && !counts.history) blockers.push('此案件目前沒有可釋放的本機歷史資料')
   return blockers
 }
+
+
+/** A new local observation means this case is no longer an empty local cache. */
+export function markProjectDataPresent(data: AppData, projectId: string): AppData {
+  return {
+    ...data,
+    projects: data.projects.map(project => project.id === projectId ? { ...project, localDataReleased: false } : project),
+  }
+}
