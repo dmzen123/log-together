@@ -9,6 +9,10 @@ test('does not requeue a delete already accepted by the cloud', () => {
   assert.equal(hasAlreadySyncedDelete(existing, deletion), true)
 })
 
+test('does not requeue a delete already settled as revoked after membership removal', () => {
+  assert.equal(hasAlreadySyncedDelete([{ ...deletion, status: 'revoked' }], deletion), true)
+})
+
 test('does not suppress a delete when the prior operation is still pending or failed', () => {
   assert.equal(hasAlreadySyncedDelete([{ ...deletion, status: 'pending' }], deletion), false)
   assert.equal(hasAlreadySyncedDelete([{ ...deletion, status: 'failed' }], deletion), false)
