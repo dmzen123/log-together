@@ -354,10 +354,16 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
               // the case. Distinguish that from a genuinely missing row in a
               // case the user can still access; never weaken record-level RLS.
               const projectId = String(p.projectId ?? originalPayload.projectId ?? '')
-              if (projectId && !await isProjectMember(projectId)) {
-                throw new Error('雲端資料已不存在或目前帳號已失去存取權')
+              if (projectId) {
+                if (!await isProjectMember(projectId)) {
+                  throw new Error('雲端資料已不存在或目前帳號已失去存取權')
+                }
+                // The caller is still an authorized member, so RLS is not
+                // hiding this row. A missing row means this exact delete is
+                // already satisfied; do not retry it forever or recreate it.
+              } else {
+                throw new Error('無法確認刪除紀錄所屬案件；為避免誤刪，保留待同步。')
               }
-              throw new Error('雲端找不到此紀錄且沒有永久刪除標記；為避免誤刪，保留待同步。')
             }
           }
         } else if (item.entityType === 'gps_track') {
