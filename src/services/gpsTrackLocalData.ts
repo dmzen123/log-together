@@ -1,4 +1,16 @@
-import type { GpsTrack, SyncQueueItem } from './storage'
+import type { AppData, GpsTrack, SyncQueueItem } from './storage'
+
+/** Persist this marker before paging a cloud download so interrupted partial downloads remain resumable. */
+export function markGpsTrackDownloadPending(data: AppData, track: GpsTrack): AppData {
+  const pendingTrack = { ...track, localPointsReleased: true }
+  const exists = data.gpsTracks.some(item => item.id === track.id)
+  return {
+    ...data,
+    gpsTracks: exists
+      ? data.gpsTracks.map(item => item.id === track.id ? pendingTrack : item)
+      : [...data.gpsTracks, pendingTrack],
+  }
+}
 
 export function getGpsTrackReleaseBlockers(track: GpsTrack, queue: SyncQueueItem[], localPointCount: number): string[] {
   const blockers: string[] = []
