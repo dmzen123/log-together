@@ -21,3 +21,19 @@ export function hasAlreadySyncedDelete(
     item.status === 'synced',
   )
 }
+
+/**
+ * Compare observation snapshots without account identity backfill fields.
+ * These fields may be populated during legacy-data migration and are not
+ * evidence that a user edited the survey content.
+ */
+export function observationSnapshotsEqual(before: unknown, after: unknown): boolean {
+  const comparable = (value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    const copy = { ...(value as Record<string, unknown>) }
+    delete copy.authorUserId
+    delete copy.authorNicknameSnapshot
+    return copy
+  }
+  return JSON.stringify(comparable(before)) === JSON.stringify(comparable(after))
+}
