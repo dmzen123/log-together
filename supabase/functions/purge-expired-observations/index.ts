@@ -39,7 +39,7 @@ Deno.serve(async (req: Request) => {
     });
     if (await verification.json() !== true) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString();
     const expiredResponse = await request(
       "/rest/v1/observations?deleted_at=lte." + encodeURIComponent(cutoff) +
       "&select=id,project_id&order=deleted_at.asc&limit=" + BATCH_SIZE,
