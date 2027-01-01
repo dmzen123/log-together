@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countProjectLocalData, getProjectReleaseBlockers, markProjectDataPresent, removeProjectSurveyDataLocally, requiresCloudZoneDeletionVerification } from '../src/services/projectLocalData.ts'
+import { countProjectLocalData, getProjectReleaseBlockers, isUnpublishedLocalTombstone, markProjectDataPresent, removeProjectSurveyDataLocally, requiresCloudZoneDeletionVerification } from '../src/services/projectLocalData.ts'
 
 const project = (overrides = {}) => ({
   id: 'case-a', name: '案件 A', startDate: '2026-01-01', endDate: '2026-01-02', description: '',
@@ -115,4 +115,12 @@ test('cloud zone deletion verification also runs when only the zone carries remo
   assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0, remoteId: 'zone-a' }), true)
   assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0, syncStatus: 'synced' }), true)
   assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0 }), false)
+})
+
+
+test('identifies only never-uploaded soft-deleted local records as local-only tombstones', () => {
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'local' }), true)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', remoteId: 'record-1', syncStatus: 'synced' }), false)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: undefined, syncStatus: 'local' }), false)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'pending' }), false)
 })
