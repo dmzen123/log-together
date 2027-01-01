@@ -17,7 +17,7 @@ import {
   type AppData,
 } from './storage'
 import { mergeThreeWay, requireRemoteRowForUpdate } from './merge'
-import { getProjectReleaseBlockers } from './projectLocalData'
+import { getProjectReleaseBlockers, isUnpublishedLocalTombstone } from './projectLocalData'
 import { hasRemoteMutationConfirmation } from './syncQueue'
 import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
@@ -384,7 +384,25 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
           const objectKey = String(photoRows[0]?.object_key ?? '')
           if (objectKey) await api('/storage/v1/object/observation-photos', { method: 'DELETE', body: JSON.stringify({ prefixes: [objectKey] }) })
           await remove('observation_photos', item.entityId)
-        } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : item.entityType === 'attendance_event' ? 'attendance_events' : 'observation_history', item.entityId)
+        } else if (item.entityType === 'observation_history') {
+          const historyRows = await rows('/rest/v1/observation_history?id=eq.' + encodeURIComponent(item.entityId) + '&select=id&limit=1')
+          if (historyRows.length) {
+            await remove('observation_history', item.entityId)
+          } else {
+            // Treat an already-absent history row as an idempotent delete only
+            // after confirming the parent observation is visible to this member,
+            // or that the observation has already been permanently purged.
+            const recordId = String(p.recordId ?? originalPayload.recordId ?? '')
+            if (!recordId) throw new Error('無法確認修改歷史所屬紀錄；為避免誤刪，保留待同步。')
+            const parentRows = await rows('/rest/v1/observations?id=eq.' + encodeURIComponent(recordId) + '&select=id,project_id&limit=1')
+            if (parentRows.length) {
+              if (!await isProjectMember(String(parentRows[0].project_id))) throw new Error('無法確認修改歷史刪除權限；為保護資料，保留待同步。')
+              // Parent is visible and the exact history ID is absent: delete is already satisfied.
+            } else if (!await isPurgedObservation(recordId)) {
+              throw new Error('雲端無法確認修改歷史或其所屬紀錄；為避免資料遺失，保留待同步。')
+            }
+          }
+        } else await remove(item.entityType === 'project' ? 'projects' : item.entityType === 'zone' ? 'zones' : 'attendance_events', item.entityId)
         await rememberApplied(item, userId)
         return { status: 'accepted' }
       }
@@ -715,7 +733,10 @@ export async function verifyProjectCloudBackup(
   data: AppData,
   queue: SyncQueueItem[],
 ): Promise<ProjectBackupVerification> {
-  const records = data.records.filter(record => record.projectId === project.id)
+  const allLocalRecords = data.records.filter(record => record.projectId === project.id)
+  // A record created and deleted before its first cloud upload has no remote row
+  // by design. Do not misclassify that local tombstone as a failed cloud backup.
+  const records = allLocalRecords.filter(record => !isUnpublishedLocalTombstone(record))
   const recordIds = new Set(records.map(record => record.id))
   const photos = data.photos.filter(photo => recordIds.has(photo.observationId))
   const photoIds = new Set(photos.map(photo => photo.id))
@@ -723,7 +744,7 @@ export async function verifyProjectCloudBackup(
   const historyIds = new Set(history.map(item => item.id))
   const zones = project.zones
   const reasons = getProjectReleaseBlockers(project, data, queue)
-  if (reasons.length) return { safe: false, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
+  if (reasons.length) return { safe: false, reasons, localRecords: allLocalRecords.length, localPhotos: data.photos.filter(photo => allLocalRecords.some(record => record.id === photo.observationId)).length, localHistory: data.recordHistory.filter(item => allLocalRecords.some(record => record.id === item.recordId)).length }
 
   const encodedId = encodeURIComponent(project.id)
   const [projectRows, cloudZones, cloudRecords] = await Promise.all([
@@ -766,7 +787,7 @@ export async function verifyProjectCloudBackup(
       }))
     }
   }
-  return { safe: reasons.length === 0, reasons, localRecords: records.length, localPhotos: photos.length, localHistory: history.length }
+  return { safe: reasons.length === 0, reasons, localRecords: allLocalRecords.length, localPhotos: data.photos.filter(photo => allLocalRecords.some(record => record.id === photo.observationId)).length, localHistory: data.recordHistory.filter(item => allLocalRecords.some(record => record.id === item.recordId)).length }
 }
 
 export type GpsTrackBackupVerification = { safe: boolean; reasons: string[]; localPoints: number }
