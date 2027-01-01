@@ -72,3 +72,11 @@ export function getCascadeDeletedZoneIds(
   }
   return [...ids]
 }
+
+/** A revoked operation is terminal for this entity, regardless of operation type. */
+export function hasTerminalRevokedOperation(
+  existing: readonly SyncQueueEntityOperation[],
+  change: { entityType: string; entityId: string },
+): boolean {
+  return existing.some(item => item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'revoked')
+}
