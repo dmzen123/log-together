@@ -131,7 +131,7 @@ export function downloadXlsx(sheets: XlsxSheet[], filename: string): void {
 export function downloadZip(files: { path: string; data: Uint8Array }[], filename: string): void {
   if (!files.length) throw new Error('沒有可建立的 ZIP 檔案')
   const safeFiles = files.map(file => ({
-    name: file.path.replace(/\\\\/g, '/').replace(/^\\/+/, '').split('/').filter(part => part && part !== '.' && part !== '..').join('/'),
+    name: file.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter(part => part && part !== '.' && part !== '..').join('/'),
     content: file.data,
   })).filter(file => file.name)
   if (!safeFiles.length) throw new Error('沒有有效的 ZIP 檔案路徑')
