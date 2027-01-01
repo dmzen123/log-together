@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { countProjectLocalData, getProjectReleaseBlockers, markProjectDataPresent, removeProjectSurveyDataLocally } from '../src/services/projectLocalData.ts'
+import { countProjectLocalData, getProjectReleaseBlockers, markProjectDataPresent, removeProjectSurveyDataLocally, requiresCloudZoneDeletionVerification } from '../src/services/projectLocalData.ts'
 
 const project = (overrides = {}) => ({
   id: 'case-a', name: '案件 A', startDate: '2026-01-01', endDate: '2026-01-02', description: '',
@@ -107,4 +107,12 @@ test('new local case data clears only that case local-release marker', () => {
   const after = markProjectDataPresent(before, 'case-a')
   assert.equal(after.projects.find(item => item.id === 'case-a').localDataReleased, false)
   assert.equal(after.projects.find(item => item.id === 'case-b').localDataReleased, true)
+})
+
+
+test('cloud zone deletion verification also runs when only the zone carries remote identity', () => {
+  const parentWithoutCloudIdentity = project({ remoteId: undefined, syncStatus: 'local' })
+  assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0, remoteId: 'zone-a' }), true)
+  assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0, syncStatus: 'synced' }), true)
+  assert.equal(requiresCloudZoneDeletionVerification(parentWithoutCloudIdentity, { id: 'zone-a', name: '分區 A', sortOrder: 0 }), false)
 })
