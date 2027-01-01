@@ -56,6 +56,13 @@ async function api(path: string, init: RequestInit = {}): Promise<Response> {
 async function rows(path: string): Promise<JsonRow[]> {
   return await (await api(path)).json() as JsonRow[]
 }
+async function isPurgedObservation(observationId: string): Promise<boolean> {
+  const response = await api('/rest/v1/rpc/is_observation_purged', {
+    method: 'POST',
+    body: JSON.stringify({ p_observation_id: observationId }),
+  })
+  return await response.json() === true
+}
 async function currentAuthenticatedUserId(): Promise<string> {
   const response = await api('/auth/v1/user')
   const user = await response.json() as { id?: unknown }
@@ -313,6 +320,10 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       if (authenticatedUserId !== userId) {
         throw new Error('同步登入身分不一致：目前工作階段與工作區帳號不同。為保護案件資料，已停止同步；請登出後重新以原帳號登入。')
       }
+      if (item.entityType === 'observation' && await isPurgedObservation(item.entityId)) {
+        await rememberApplied(item, userId)
+        return { status: 'accepted' }
+      }
       if (await wasAlreadyApplied(item, userId)) return { status: 'accepted' }
       const originalPayload = obj(item.payload)
       const merged = await mergeAgainstRemote(item, originalPayload)
@@ -488,6 +499,7 @@ export type RemoteWorkspace = {
   recordHistory: RecordHistory[]
   speciesCatalog: SpeciesCatalogEntry[]
   gpsPointCount: number
+  purgedObservationIds: string[]
 }
 async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
   const objectKey = String(row.object_key ?? '')
@@ -538,6 +550,7 @@ export type RemoteProjectData = {
   records: SurveyRecord[]
   photos: ObservationPhoto[]
   recordHistory: RecordHistory[]
+  purgedObservationIds: string[]
 }
 
 /** Fetch one case and its dependent data only; unrelated cases and global data stay untouched. */
@@ -552,9 +565,10 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
   ])
   if (projectRows.length !== 1) throw new Error('雲端找不到此案件，或目前帳號沒有案件存取權')
   const observationIds = observationRows.map(row => String(row.id))
-  const [photoRows, historyRows] = await Promise.all([
+  const [photoRows, historyRows, purgedRows] = await Promise.all([
     allRowsForObservationIds('observation_photos', observationIds, '*', 'created_at.asc,id.asc'),
     allRowsForObservationIds('observation_history', observationIds, '*', 'changed_at.asc,id.asc'),
+    api('/rest/v1/rpc/list_purged_observations', { method: 'POST', body: JSON.stringify({ p_project_ids: [projectId] }) }).then(response => response.json() as Promise<JsonRow[]>),
   ])
   const p = projectRows[0]
   const project: Project = {
@@ -585,7 +599,7 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
     before: obj(row.before_json) as unknown as RecordHistory['before'],
     after: obj(row.after_json) as unknown as RecordHistory['after'],
   }))
-  return { project, records, photos, recordHistory }
+  return { project, records, photos, recordHistory, purgedObservationIds: purgedRows.map(row => String(row.observation_id)) }
 }
 
 /** A synced case can only be deleted when the cloud confirms it has no observations,
@@ -739,7 +753,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
   const trackExclusion = excludedTracks.length ? '&id=not.in.' + encodeURIComponent('(' + excludedTracks.join(',') + ')') : ''
-  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows] = await Promise.all([
+  const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows, purgedRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
     allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc' + exclusion),
@@ -747,6 +761,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
     allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
+    api('/rest/v1/rpc/list_purged_observations', { method: 'POST', body: JSON.stringify({ p_project_ids: null }) }).then(response => response.json() as Promise<JsonRow[]>),
   ])
   const observationIds = observationRows.map(row => String(row.id))
   const photoRows: JsonRow[] = []
@@ -808,5 +823,5 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     orderName: String(row.order_name ?? ''), family: String(row.family ?? ''), genus: String(row.genus ?? ''),
     speciesName: String(row.species_name ?? ''), isActive: row.is_active !== false, updatedAt: String(row.updated_at),
   }))
-  return { projects, records, attendanceEvents, gpsTracks, photos, recordHistory, speciesCatalog, gpsPointCount }
+  return { projects, records, attendanceEvents, gpsTracks, photos, recordHistory, speciesCatalog, gpsPointCount, purgedObservationIds: purgedRows.map(row => String(row.observation_id)) }
 }
