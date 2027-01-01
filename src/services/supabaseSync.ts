@@ -331,12 +331,18 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       const p = merged.payload
       if (item.operation === 'delete') {
         if (item.entityType === 'observation') {
-          const response = await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,deleted_at', {
-            method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
-            headers: { Prefer: 'return=representation' },
-          })
-          const updated = await response.json().catch(() => null)
-          if (!hasRemoteMutationConfirmation(updated)) throw new Error('雲端未確認調查紀錄刪除；這筆資料仍保留待同步，不會誤標為完成。')
+          const existing = await rows('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,deleted_at&limit=1')
+          if (existing.length && !existing[0].deleted_at) {
+            const response = await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,deleted_at', {
+              method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+              headers: { Prefer: 'return=representation' },
+            })
+            const updated = await response.json().catch(() => null)
+            if (!hasRemoteMutationConfirmation(updated)) throw new Error('雲端未確認調查紀錄刪除；這筆資料仍保留待同步，不會誤標為完成。')
+          } else if (!existing.length) {
+            // An already-purged row is an accepted terminal delete; never recreate it.
+            if (!await isPurgedObservation(item.entityId)) throw new Error('雲端找不到此紀錄且沒有永久刪除標記；為避免誤刪，保留待同步。')
+          }
         } else if (item.entityType === 'gps_track') {
           const response = await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,status,deleted_at', {
             method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
