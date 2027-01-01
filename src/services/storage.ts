@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
+import { hasAlreadySyncedDelete } from './syncQueue'
 import { createSecureId } from './secureId'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
@@ -1859,6 +1860,9 @@ function buildSyncStoreEntries(
     })
   for (const change of changes) {
     const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
+    // A soft-deleted entity remains in the local snapshot after upload. Do not
+    // recreate its delete operation when an unrelated later save is diffed.
+    if (hasAlreadySyncedDelete(existing, change)) continue
     if (priorConflict?.kind === 'queue') {
       output.push(refreshConflictedQueueItem(priorConflict, change, now))
       continue
@@ -1880,6 +1884,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
     if (!transactionAlreadyOpen) await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
+      const syncedDeleteRows = await nativeQuery("SELECT entity_type, entity_id, operation, status FROM sync_queue WHERE status = 'synced' AND operation = 'delete'")
       for (const change of changes) {
         const matchingPrior = priorRows.filter(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
         const prior = matchingPrior.find(row => row.status === 'conflict') ?? matchingPrior[0]
@@ -1904,6 +1909,9 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
         await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
         // A not-yet-uploaded create followed by delete cancels out locally.
         if (prior?.operation === 'create' && change.operation === 'delete') continue
+        // A previously accepted delete is terminal for this entity. Ignore a
+        // repeated diff instead of sending the same deletion again.
+        if (hasAlreadySyncedDelete(syncedDeleteRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change)) continue
         const operation = prior?.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
         const id = createId()
         const key = [change.entityType, change.entityId, operation, now].join(':')
