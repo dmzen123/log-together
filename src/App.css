@@ -204,3 +204,9 @@
 .account-row-actions button{color:#9a5948;border-color:#eadbd5}
 .account-list>p{font-size:11px;color:#899487;text-align:center;padding:14px}
 @media(max-width:520px){.account-overlay{align-items:flex-end;padding:8px}.account-dialog{max-height:92vh;padding:16px;border-radius:15px}.account-fields{grid-template-columns:1fr}.account-dialog>header h2{font-size:18px}}
+
+
+/* Project downloads stay at the lower-left; primary case actions remain on the right. */
+.project-download-actions{display:flex;align-items:center;justify-content:flex-start;gap:7px;flex-wrap:wrap;margin-top:13px}
+.project-download-actions button{padding:7px 10px;font-size:10px}
+@media(max-width:650px){.project-download-actions{width:100%;margin-top:10px}.project-download-actions button{flex:0 0 auto}.project-row .row-actions{width:100%}.page-heading-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.page-heading-actions button{white-space:nowrap}}
