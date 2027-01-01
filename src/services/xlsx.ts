@@ -128,13 +128,17 @@ export function downloadXlsx(sheets: XlsxSheet[], filename: string): void {
   downloadBytes(bytes, filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
 
-export function downloadZip(files: { path: string; data: Uint8Array }[], filename: string): void {
+export function createZipBytes(files: { path: string; data: Uint8Array }[]): Uint8Array {
   if (!files.length) throw new Error('沒有可建立的 ZIP 檔案')
   const safeFiles = files.map(file => ({
     name: file.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/').filter(part => part && part !== '.' && part !== '..').join('/'),
     content: file.data,
   })).filter(file => file.name)
   if (!safeFiles.length) throw new Error('沒有有效的 ZIP 檔案路徑')
-  const bytes = zipStored(safeFiles)
+  return zipStored(safeFiles)
+}
+
+export function downloadZip(files: { path: string; data: Uint8Array }[], filename: string): void {
+  const bytes = createZipBytes(files)
   downloadBytes(bytes, filename.toLowerCase().endsWith('.zip') ? filename : `${filename}.zip`, 'application/zip')
 }
