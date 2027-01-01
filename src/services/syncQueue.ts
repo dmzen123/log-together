@@ -1,8 +1,8 @@
 export type SyncQueueEntityOperation = {
   entityType: string
   entityId: string
-  operation: string
-  status: string
+  operation?: string
+  status?: string
 }
 
 /**
