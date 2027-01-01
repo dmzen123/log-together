@@ -52,3 +52,22 @@ export function shouldSkipZoneDeleteWhenProjectDeleted(
 ): boolean {
   return previousProjectIds.includes(projectId) && !currentProjectIds.includes(projectId)
 }
+
+
+/** Return zone IDs removed automatically with a deleted parent case. */
+export function getCascadeDeletedZoneIds(
+  changes: readonly { entityType: string; operation: string; payload?: unknown }[],
+): string[] {
+  const ids = new Set<string>()
+  for (const change of changes) {
+    if (change.entityType !== 'project' || change.operation !== 'delete' || !change.payload || typeof change.payload !== 'object') continue
+    const zones = (change.payload as { zones?: unknown }).zones
+    if (!Array.isArray(zones)) continue
+    for (const zone of zones) {
+      if (zone && typeof zone === 'object' && typeof (zone as { id?: unknown }).id === 'string') {
+        ids.add((zone as { id: string }).id)
+      }
+    }
+  }
+  return [...ids]
+}
