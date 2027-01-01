@@ -66,12 +66,22 @@ test('upgrades existing projects table with access revocation without deleting c
 })
 
 
-test('cloud migration detaches GPS journeys and provisions the shared species catalogue', async () => {
-  const migration = await readFile(new URL('../supabase/migrations/202701010005_detach_gps_tracks_and_restore_species_catalog.sql', import.meta.url), 'utf8')
+test('active cloud migration detaches GPS journeys and provisions the shared species catalogue', async () => {
+  const migration = await readFile(new URL('../supabase/migrations/202701010005_align_gps_and_species_cloud_schema.sql', import.meta.url), 'utf8')
   assert.match(migration, /alter table public\.gps_tracks drop column if exists project_id/i)
   assert.match(migration, /create policy gps_tracks_owner_read/i)
   assert.match(migration, /create policy gps_points_owner_write/i)
   assert.match(migration, /create table if not exists public\.species_catalog/i)
   assert.match(migration, /create policy species_catalog_admin_update/i)
   assert.match(migration, /create policy species_catalog_admin_delete/i)
+})
+
+test('follow-up RLS migration consolidates GPS policies and caches auth.uid per statement', async () => {
+  const migration = await readFile(new URL('../supabase/migrations/202701010006_optimize_gps_species_rls.sql', import.meta.url), 'utf8')
+  assert.match(migration, /create policy gps_tracks_owner_all/i)
+  assert.match(migration, /create policy gps_points_owner_all/i)
+  assert.match(migration, /create policy gps_progress_owner/i)
+  assert.match(migration, /creator_user_id = \(select auth\.uid\(\)\)/i)
+  assert.match(migration, /updated_by = \(select auth\.uid\(\)\)/i)
+  assert.doesNotMatch(migration, /creator_user_id = auth\.uid\(\)/i)
 })
