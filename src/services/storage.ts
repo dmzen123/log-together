@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
-import { getCascadeDeletedZoneIds, hasAlreadySyncedDelete, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
+import { getCascadeDeletedZoneIds, hasAlreadySyncedDelete, hasTerminalRevokedOperation, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
 import { createSecureId } from './secureId'
 import { isDeletedRecordExpired } from './deletedRecordRetention'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
@@ -1798,25 +1798,28 @@ export type SyncConflictItem = {
 }
 type SyncStoreItem = ({ kind: 'queue' } & SyncQueueItem) | ({ kind: 'conflict' } & SyncConflictItem)
 
-function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }> {
+function syncEntityMap(data: AppData, excludedProjectIds: ReadonlySet<string> = new Set()): Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }> {
   const entities = new Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }>()
   const put = (type: SyncEntityType, id: string, value: unknown, updatedAt: string, deleted = false) => entities.set(type + ':' + id, { type, id, value, updatedAt, deleted })
   for (const project of data.projects) {
+    if (project.accessRevoked || excludedProjectIds.has(project.id)) continue
     const { accessRevoked: _accessRevoked, localDataReleased: _localDataReleased, ...syncableProject } = project
     put('project', project.id, syncableProject, project.createdAt)
     for (const zone of project.zones) put('zone', zone.id, { ...zone, projectId: project.id }, project.createdAt)
   }
-  for (const record of data.records) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
-  for (const history of data.recordHistory) put('observation_history', history.id, history, history.changedAt)
-  for (const photo of data.photos) put('photo', photo.id, photo, photo.createdAt)
+  for (const record of data.records) if (!excludedProjectIds.has(record.projectId)) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
+  const excludedRecordIds = new Set(data.records.filter(record => excludedProjectIds.has(record.projectId)).map(record => record.id))
+  for (const history of data.recordHistory) if (!excludedRecordIds.has(history.recordId)) put('observation_history', history.id, history, history.changedAt)
+  for (const photo of data.photos) if (!excludedRecordIds.has(photo.observationId)) put('photo', photo.id, photo, photo.createdAt)
   for (const event of data.attendanceEvents) put('attendance_event', event.id, event, event.recordedAt)
   for (const track of data.gpsTracks) put('gps_track', track.id, track, track.updatedAt, track.status === 'deleted' || !!track.deletedAt)
   return entities
 }
 
 function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] {
-  const previous = syncEntityMap(before)
-  const current = syncEntityMap(after)
+  const revokedProjectIds = new Set([...before.projects, ...after.projects].filter(project => project.accessRevoked).map(project => project.id))
+  const previous = syncEntityMap(before, revokedProjectIds)
+  const current = syncEntityMap(after, revokedProjectIds)
   const previousProjectIds = before.projects.map(project => project.id)
   const currentProjectIds = after.projects.map(project => project.id)
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
@@ -1870,7 +1873,7 @@ function buildSyncStoreEntries(
     const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
     // A soft-deleted entity remains in the local snapshot after upload. Do not
     // recreate its delete operation when an unrelated later save is diffed.
-    if (hasAlreadySyncedDelete(existing, change)) continue
+    if (hasTerminalRevokedOperation(existing, change) || hasAlreadySyncedDelete(existing, change)) continue
     if (priorConflict?.kind === 'queue') {
       output.push(refreshConflictedQueueItem(priorConflict, change, now))
       continue
@@ -1897,7 +1900,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
         await nativeRun("DELETE FROM sync_conflicts WHERE entity_type = 'zone' AND entity_id = ?", [zoneId])
       }
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
-      const syncedDeleteRows = await nativeQuery("SELECT entity_type, entity_id, operation, status FROM sync_queue WHERE status = 'synced' AND operation = 'delete'")
+      const terminalRows = await nativeQuery("SELECT entity_type, entity_id, operation, status FROM sync_queue WHERE status = 'revoked' OR (status = 'synced' AND operation = 'delete')")
       for (const change of changes) {
         const matchingPrior = priorRows.filter(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
         const prior = matchingPrior.find(row => row.status === 'conflict') ?? matchingPrior[0]
@@ -1924,7 +1927,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
         if (prior?.operation === 'create' && change.operation === 'delete') continue
         // A previously accepted delete is terminal for this entity. Ignore a
         // repeated diff instead of sending the same deletion again.
-        if (hasAlreadySyncedDelete(syncedDeleteRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change)) continue
+        if (hasTerminalRevokedOperation(terminalRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change) || hasAlreadySyncedDelete(terminalRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change)) continue
         const operation = prior?.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
         const id = createId()
         const key = [change.entityType, change.entityId, operation, now].join(':')
