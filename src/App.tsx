@@ -8,7 +8,7 @@ import { downloadXlsx, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, uploadSpeciesCatalogEntriesWithSummary, fetchProjectAttendanceGaps } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, uploadSpeciesCatalogEntriesWithSummary, fetchProjectAttendanceGaps, verifyProjectHasNoCloudObservations } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedCaseData, mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
@@ -1608,8 +1608,15 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('此案件仍有調查紀錄待同步或待處理；請先完成該筆同步，避免刪除案件時遺失紀錄。')
         return
       }
-    } catch {
-      setNotice('目前無法確認案件是否仍有待同步調查紀錄，為保護資料已取消刪除。')
+      if (project.remoteId) {
+        if (offline || !profile) {
+          setNotice('此案件已有雲端資料，請連線登入後確認雲端沒有任何調查紀錄，再刪除案件。')
+          return
+        }
+        await verifyProjectHasNoCloudObservations(project.id)
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '目前無法確認案件的雲端資料，為保護資料已取消刪除。')
       return
     }
     if (!window.confirm(`確定刪除空案件「${project.name}」？此案件沒有調查紀錄，刪除後無法還原。`)) return
