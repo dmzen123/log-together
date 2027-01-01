@@ -63,6 +63,13 @@ export function parseSpeciesRows(rows: string[][]): SpeciesImportRow[] {
   return output
 }
 
+/** Unknown names need an explicit confirmation only after a real catalog is loaded.
+ * An empty catalog is an expected pre-import state; it must not block manual entry.
+ */
+export function requiresUnknownSpeciesConfirmation(catalogEntryCount: number, catalogMatch: boolean, previouslyRecorded: boolean): boolean {
+  return catalogEntryCount > 0 && !catalogMatch && !previouslyRecorded
+}
+
 function parseXml(source: string, label: string): XMLDocument {
   const document = new DOMParser().parseFromString(source, 'application/xml')
   if (document.getElementsByTagName('parsererror').length) throw new Error('Excel 檔案的 ' + label + ' 格式無法讀取')
