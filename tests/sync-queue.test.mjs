@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted, getCascadeDeletedZoneIds } from '../src/services/syncQueue.ts'
+import { hasAlreadySyncedDelete, hasTerminalRevokedOperation, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted, getCascadeDeletedZoneIds } from '../src/services/syncQueue.ts'
 
 const deletion = { entityType: 'observation', entityId: 'record-1', operation: 'delete' }
 
@@ -55,4 +55,11 @@ test('collects child zones that the cloud removes with a parent case', () => {
     { entityType: 'project', operation: 'delete', payload: { zones: [{ id: 'zone-1' }, { id: 'zone-2' }] } },
     { entityType: 'zone', operation: 'delete', payload: { id: 'zone-3' } },
   ]), ['zone-1', 'zone-2'])
+})
+
+
+test('treats revoked project updates as terminal and does not requeue them', () => {
+  const prior = [{ entityType: 'project', entityId: 'case-1', operation: 'update', status: 'revoked' }]
+  assert.equal(hasTerminalRevokedOperation(prior, { entityType: 'project', entityId: 'case-1' }), true)
+  assert.equal(hasTerminalRevokedOperation(prior, { entityType: 'project', entityId: 'case-2' }), false)
 })
