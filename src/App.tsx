@@ -471,34 +471,39 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setSyncDownloadRunning(true)
     try {
       await saveAppData(data, { preserveGpsPoints: true })
-      const latestQueue = await listSyncQueue()
       const remote = await downloadSupabaseProject(project.remoteId ?? project.id)
+      // The cloud request can take time. Re-read the committed workspace and
+      // queue before merging so edits made in another case during the download
+      // are not overwritten by the stale click-time React snapshot.
+      await waitForGpsStorageIdle()
+      const latestData = await loadAppData()
+      const latestQueue = await listSyncQueue()
       const pendingKeys = new Set(latestQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
-      const currentProject = data.projects.find(item => item.id === project.id)
+      const currentProject = latestData.projects.find(item => item.id === project.id)
       if (!currentProject) throw new Error('找不到本機案件資料')
       const mergedProject = { ...mergeDownloadedProject(currentProject, remote.project, pendingKeys), accessRevoked: false, localDataReleased: false }
-      const localCaseRecords = data.records.filter(record => record.projectId === project.id)
+      const localCaseRecords = latestData.records.filter(record => record.projectId === project.id)
       const localRecordById = new Map(localCaseRecords.map(record => [record.id, record]))
       const remoteRecordIds = new Set(remote.records.map(record => record.id))
       const caseRecords = remote.records.map(record => pendingKeys.has('observation:' + record.id) ? localRecordById.get(record.id) ?? record : record)
       for (const record of localCaseRecords) if (!remoteRecordIds.has(record.id) && pendingKeys.has('observation:' + record.id)) caseRecords.push(record)
       const allCaseRecordIds = new Set([...localCaseRecords.map(record => record.id), ...remote.records.map(record => record.id)])
-      const localCasePhotos = data.photos.filter(photo => allCaseRecordIds.has(photo.observationId))
+      const localCasePhotos = latestData.photos.filter(photo => allCaseRecordIds.has(photo.observationId))
       const localPhotoById = new Map(localCasePhotos.map(photo => [photo.id, photo]))
       const remotePhotoIds = new Set(remote.photos.map(photo => photo.id))
       const casePhotos = remote.photos.map(photo => pendingKeys.has('photo:' + photo.id) ? localPhotoById.get(photo.id) ?? photo : photo)
       for (const photo of localCasePhotos) if (!remotePhotoIds.has(photo.id) && pendingKeys.has('photo:' + photo.id)) casePhotos.push(photo)
-      const localCaseHistory = data.recordHistory.filter(item => allCaseRecordIds.has(item.recordId))
+      const localCaseHistory = latestData.recordHistory.filter(item => allCaseRecordIds.has(item.recordId))
       const localHistoryById = new Map(localCaseHistory.map(item => [item.id, item]))
       const remoteHistoryIds = new Set(remote.recordHistory.map(item => item.id))
       const caseHistory = remote.recordHistory.map(item => pendingKeys.has('observation_history:' + item.id) ? localHistoryById.get(item.id) ?? item : item)
       for (const item of localCaseHistory) if (!remoteHistoryIds.has(item.id) && pendingKeys.has('observation_history:' + item.id)) caseHistory.push(item)
       const nextData: AppData = {
-        ...data,
-        projects: data.projects.map(item => item.id === project.id ? mergedProject : item),
-        records: [...data.records.filter(record => record.projectId !== project.id), ...caseRecords],
-        photos: [...data.photos.filter(photo => !allCaseRecordIds.has(photo.observationId)), ...casePhotos],
-        recordHistory: [...data.recordHistory.filter(item => !allCaseRecordIds.has(item.recordId)), ...caseHistory],
+        ...latestData,
+        projects: latestData.projects.map(item => item.id === project.id ? mergedProject : item),
+        records: [...latestData.records.filter(record => record.projectId !== project.id), ...caseRecords],
+        photos: [...latestData.photos.filter(photo => !allCaseRecordIds.has(photo.observationId)), ...casePhotos],
+        recordHistory: [...latestData.recordHistory.filter(item => !allCaseRecordIds.has(item.recordId)), ...caseHistory],
       }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
