@@ -723,7 +723,17 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
         const existing = sequenceIndex.getKey([point.trackId, point.sequenceNo])
         existing.onsuccess = () => {
           if (existing.result !== undefined) {
-            transaction.abort()
+            if (!allowExisting) {
+              transaction.abort()
+              return
+            }
+            // A full workspace download may include points already stored on
+            // this browser (for example, the same account's previously synced
+            // track). In that case merge the cloud copy instead of aborting the
+            // entire transaction. If the sequence exists under a different
+            // primary key, replace that stale local row with the cloud row.
+            if (String(existing.result) !== point.id) store.delete(existing.result)
+            store.put(point)
             return
           }
           store.add(point)
