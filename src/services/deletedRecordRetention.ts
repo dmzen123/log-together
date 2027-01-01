@@ -1,6 +1,6 @@
 import type { AppData } from './storage'
 
-export const DELETED_RECORD_RETENTION_MS = 24 * 60 * 60 * 1000
+export const DELETED_RECORD_RETENTION_MS = 8 * 60 * 60 * 1000
 
 export function isDeletedRecordExpired(deletedAt: string | undefined, now = Date.now()): boolean {
   if (!deletedAt) return false
