@@ -707,34 +707,6 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         .some(value => value.toLocaleLowerCase().includes(query))
     }).sort((a, b) => `${b.surveyDate} ${b.surveyTime}`.localeCompare(`${a.surveyDate} ${a.surveyTime}`))
   }, [data.records, data.speciesCatalog, historySearch, historyProjectId, historyStartDate, historyEndDate, profile?.userId, data.projects])
-  const attendanceAudit = useMemo(() => {
-    // 上下班配對依完整時間軸處理，不按日切開；因此前一晚上班可由隔日下班配對。
-    const ordered = [...data.attendanceEvents].sort((a, b) => a.recordedAt.localeCompare(b.recordedAt))
-    const issues: { date: string; type: string; detail: string; recordedAt: string }[] = []
-    let checkedIn: typeof ordered[number] | null = null
-    for (const event of ordered) {
-      const date = localDateKey(event.recordedAt)
-      if (event.eventType === 'clock_in') {
-        if (checkedIn) issues.push({
-          date: localDateKey(event.recordedAt),
-          type: '重複上班',
-          detail: `前一次上班（${new Date(checkedIn.recordedAt).toLocaleString('zh-TW', { hour12: false })}）尚未下班，又新增上班打卡`,
-          recordedAt: event.recordedAt,
-        })
-        checkedIn = event
-      } else {
-        if (!checkedIn) issues.push({ date, type: '缺少上班', detail: '出現下班打卡，但之前沒有尚未配對的上班打卡', recordedAt: event.recordedAt })
-        checkedIn = null
-      }
-    }
-    if (checkedIn) issues.push({
-      date: localDateKey(checkedIn.recordedAt),
-      type: '尚未下班',
-      detail: '這筆上班打卡尚未找到下班配對；若仍在工作中，屬於進行中的出勤',
-      recordedAt: checkedIn.recordedAt,
-    })
-    return issues.sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
-  }, [data.attendanceEvents])
   // 狀態取整體時間軸最後一筆，而非只看今天，支援跨午夜出勤。
   const latestAttendance = [...data.attendanceEvents].sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0]
   const isCurrentlyCheckedIn = latestAttendance?.eventType === 'clock_in'
