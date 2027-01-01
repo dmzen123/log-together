@@ -263,20 +263,24 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     downloadRunningRef.current = true
     setSyncDownloadRunning(true)
     try {
-      await saveAppData(data, { preserveGpsPoints: true })
+      await waitForGpsStorageIdle()
+      const latestData = await loadAppData()
+      const latestTrack = latestData.gpsTracks.find(item => item.id === track.id)
+      if (!latestTrack) throw new Error('找不到最新的本機 GPS 軌跡')
       const latestQueue = await listSyncQueue()
       if (latestQueue.some(item => item.entityType === 'gps_track' && item.entityId === track.id && item.status !== 'synced')) {
         throw new Error('這條軌跡仍有待同步或衝突項目，請先完成同步再下載')
       }
-      const pendingDownloadData = markGpsTrackDownloadPending(data, track)
+      const pendingDownloadData = markGpsTrackDownloadPending(latestData, latestTrack)
       await saveAppData(pendingDownloadData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(pendingDownloadData)
       const remote = await downloadSupabaseTrack(track.remoteId ?? track.id)
       const counts = await loadGpsTrackPointCounts()
+      const downloadedData = await loadAppData({ includeGpsTrackPoints: false })
       const nextData: AppData = {
-        ...pendingDownloadData,
-        gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...remote.track, localPointsReleased: false } : item),
+        ...downloadedData,
+        gpsTracks: downloadedData.gpsTracks.map(item => item.id === track.id ? { ...remote.track, localPointsReleased: false } : item),
       }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
@@ -305,14 +309,20 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setSyncDownloadRunning(true)
     try {
       await waitForGpsStorageIdle()
-      await saveAppData(data, { preserveGpsPoints: true })
+      const initialData = await loadAppData({ includeGpsTrackPoints: false })
+      const initialTrack = initialData.gpsTracks.find(item => item.id === track.id)
+      if (!initialTrack) throw new Error('找不到最新的本機 GPS 軌跡')
       const latestQueue = await listSyncQueue()
-      const verification = await verifyGpsTrackCloudBackup(track, latestQueue)
+      const verification = await verifyGpsTrackCloudBackup(initialTrack, latestQueue)
       if (!verification.safe) { setNotice('目前不能釋放 GPS 座標：' + verification.reasons.join('；')); return }
       const confirmed = window.confirm(`已確認這條軌跡的本機座標都已保存到雲端。\n\n軌跡：${track.name}\nGPS 座標：${verification.localPoints.toLocaleString('zh-TW')} 個\n\n釋放後只會刪除這台裝置的座標快取，不會刪除雲端軌跡。日後可重新下載、查看地圖或匯出 GPX／KML。\n\n確定釋放本機座標嗎？`)
       if (!confirmed) return
+      await waitForGpsStorageIdle()
+      const finalData = await loadAppData({ includeGpsTrackPoints: false })
+      const finalTrack = finalData.gpsTracks.find(item => item.id === track.id)
+      if (!finalTrack) throw new Error('找不到最新的本機 GPS 軌跡')
       const finalQueue = await listSyncQueue()
-      const finalVerification = await verifyGpsTrackCloudBackup(track, finalQueue)
+      const finalVerification = await verifyGpsTrackCloudBackup(finalTrack, finalQueue)
       if (!finalVerification.safe || finalVerification.localPoints !== verification.localPoints) {
         setNotice('GPS 座標在確認期間有變動，為保護資料，本次沒有釋放。請重新檢查後再試。')
         return
@@ -320,8 +330,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       await deleteGpsTrackPointsForTrack(track.id)
       const counts = await loadGpsTrackPointCounts()
       const nextData: AppData = {
-        ...data,
-        gpsTracks: data.gpsTracks.map(item => item.id === track.id ? { ...item, localPointsReleased: true } : item),
+        ...finalData,
+        gpsTracks: finalData.gpsTracks.map(item => item.id === track.id ? { ...item, localPointsReleased: true } : item),
       }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
