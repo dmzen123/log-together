@@ -124,8 +124,10 @@ test('case history download merges into the latest workspace without losing unre
     photos: [],
     recordHistory: [],
   }
+  // The parent observation's pending status must protect its local
+  // attachments/history even if a child queue entry is unexpectedly absent.
   const merged = mergeDownloadedCaseData(localData, 'case-1', cloud, new Set([
-    'observation:record-a-pending', 'photo:photo-pending', 'observation_history:history-pending',
+    'observation:record-a-pending',
   ]))
   assert.deepEqual(merged.records.map(item => item.id).sort(), ['record-a-cloud', 'record-a-pending', 'record-b-new'].sort())
   assert.deepEqual(merged.photos.map(item => item.id).sort(), ['photo-pending', 'photo-b'].sort())
