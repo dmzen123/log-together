@@ -24,6 +24,7 @@ function fakeStore(items) {
     },
     async markUploading(id) { state.get(id).status = 'uploading'; transitions.push([id, 'uploading']) },
     async markFailed(id, message) { state.get(id).status = 'failed'; state.get(id).lastError = message; state.get(id).nextAttemptAt = '2999-01-01T00:00:00.000Z'; transitions.push([id, 'failed']) },
+    async markRevoked(id, message) { state.get(id).status = 'revoked'; state.get(id).lastError = message; transitions.push([id, 'revoked']) },
     async markConflicted(id, message) { state.get(id).status = 'conflict'; state.get(id).lastError = message; transitions.push([id, 'conflict']) },
     async markSynced(id) { state.get(id).status = 'synced'; transitions.push([id, 'synced']) },
     async recordConflict(value) { conflicts.push(value) },
@@ -135,4 +136,14 @@ test('manual sync orders every supported entity and reverses dependency order fo
     'history-delete',
   ])
   assert.deepEqual(result, { attempted: 11, uploaded: 11, conflicted: 0, failed: 0 })
+})
+
+
+test('manual sync settles deletes when the user no longer has case access', async () => {
+  const store = fakeStore([item('revoked-delete', 'observation', 'delete')])
+  const result = await runManualSyncWithStore(store, {
+    async push() { throw new Error('雲端資料已不存在或目前帳號已失去存取權') },
+  })
+  assert.deepEqual(result, { attempted: 1, uploaded: 0, conflicted: 0, failed: 0 })
+  assert.equal(store.state.get('revoked-delete').status, 'revoked')
 })
