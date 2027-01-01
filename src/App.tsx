@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
-import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, recoverInterruptedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
+import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, settleRevokedSyncQueueItems, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, recoverInterruptedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
 import { createXlsxBytes, downloadXlsx, downloadZip, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet, requiresUnknownSpeciesConfirmation } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
@@ -226,6 +226,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     const refresh = async () => {
       setSyncQueueLoading(true)
       try {
+        await settleRevokedSyncQueueItems()
         const [queue, conflicts] = await Promise.all([listSyncQueue(), listSyncConflicts()])
         if (active) { setSyncQueue(queue); setSyncConflicts(conflicts) }
       } catch (error) {
