@@ -1,4 +1,9 @@
-import type { AppData, Project, SyncQueueItem } from './storage'
+import type { AppData, Project, Zone, SyncQueueItem } from './storage'
+
+/** A zone may carry its own cloud identity even when its parent case cache is stale. */
+export function requiresCloudZoneDeletionVerification(project: Project, zone: Zone): boolean {
+  return Boolean(project.remoteId || project.syncStatus === 'synced' || zone.remoteId || zone.syncStatus === 'synced')
+}
 
 export type ProjectLocalDataCounts = {
   records: number
