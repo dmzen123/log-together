@@ -37,3 +37,12 @@ test('GPS track without cloud confirmation cannot release local points', () => {
 test('already released GPS track cannot be released twice', () => {
   assert.ok(getGpsTrackReleaseBlockers(track({ localPointsReleased: true }), [], 100).includes('這條軌跡的本機座標已經釋放'))
 })
+
+test('interrupted GPS download stays marked for retry without changing other tracks', async () => {
+  const { markGpsTrackDownloadPending } = await import('../src/services/gpsTrackLocalData.ts')
+  const other = track({ id: 'track-2', localPointsReleased: false })
+  const data = { gpsTracks: [track(), other] }
+  const pending = markGpsTrackDownloadPending(data, track({ localPointsReleased: false }))
+  assert.equal(pending.gpsTracks.find(item => item.id === 'track-1').localPointsReleased, true)
+  assert.equal(pending.gpsTracks.find(item => item.id === 'track-2').localPointsReleased, false)
+})
