@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
-import { hasAlreadySyncedDelete } from './syncQueue'
+import { hasAlreadySyncedDelete, observationSnapshotsEqual } from './syncQueue'
 import { createSecureId } from './secureId'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
@@ -1824,7 +1824,10 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
   for (const [key, entity] of current) {
     const old = previous.get(key)
-    if (old && JSON.stringify(old.value) === JSON.stringify(entity.value) && old.deleted === entity.deleted) continue
+    const sameValue = old && (entity.type === 'observation'
+      ? observationSnapshotsEqual(old.value, entity.value)
+      : JSON.stringify(old.value) === JSON.stringify(entity.value))
+    if (old && sameValue && old.deleted === entity.deleted) continue
     changes.push({
       entityType: entity.type, entityId: entity.id,
       operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
