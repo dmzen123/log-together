@@ -97,22 +97,29 @@ export function mergeDownloadedCaseData(
   }
 
   const allRecordIds = new Set([...localRecords.map(record => record.id), ...cloud.records.map(record => record.id)])
+  const preservedLocalRecordIds = new Set(localRecords
+    .filter(record => pendingKeys.has('observation:' + record.id))
+    .map(record => record.id))
   const localPhotos = localData.photos.filter(photo => allRecordIds.has(photo.observationId))
   const localPhotoById = new Map(localPhotos.map(photo => [photo.id, photo]))
+  const shouldPreservePhoto = (photo: ObservationPhoto) =>
+    pendingKeys.has('photo:' + photo.id) || preservedLocalRecordIds.has(photo.observationId)
   const photos = cloud.photos.map(photo =>
-    pendingKeys.has('photo:' + photo.id) ? localPhotoById.get(photo.id) ?? photo : photo,
+    shouldPreservePhoto(photo) ? localPhotoById.get(photo.id) ?? photo : photo,
   )
   for (const photo of localPhotos) {
-    if (!cloud.photos.some(remote => remote.id === photo.id) && pendingKeys.has('photo:' + photo.id)) photos.push(photo)
+    if (!cloud.photos.some(remote => remote.id === photo.id) && shouldPreservePhoto(photo)) photos.push(photo)
   }
 
   const localHistory = localData.recordHistory.filter(item => allRecordIds.has(item.recordId))
   const localHistoryById = new Map(localHistory.map(item => [item.id, item]))
+  const shouldPreserveHistory = (item: RecordHistory) =>
+    pendingKeys.has('observation_history:' + item.id) || preservedLocalRecordIds.has(item.recordId)
   const recordHistory = cloud.recordHistory.map(item =>
-    pendingKeys.has('observation_history:' + item.id) ? localHistoryById.get(item.id) ?? item : item,
+    shouldPreserveHistory(item) ? localHistoryById.get(item.id) ?? item : item,
   )
   for (const item of localHistory) {
-    if (!cloud.recordHistory.some(remote => remote.id === item.id) && pendingKeys.has('observation_history:' + item.id)) recordHistory.push(item)
+    if (!cloud.recordHistory.some(remote => remote.id === item.id) && shouldPreserveHistory(item)) recordHistory.push(item)
   }
 
   return {
