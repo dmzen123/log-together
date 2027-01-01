@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual } from './syncQueue'
+import { hasAlreadySyncedDelete, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
 import { createSecureId } from './secureId'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
@@ -1821,6 +1821,8 @@ function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: s
 function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] {
   const previous = syncEntityMap(before)
   const current = syncEntityMap(after)
+  const previousProjectIds = before.projects.map(project => project.id)
+  const currentProjectIds = after.projects.map(project => project.id)
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
   for (const [key, entity] of current) {
     const old = previous.get(key)
@@ -1838,6 +1840,10 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   }
   for (const [key, entity] of previous) {
     if (current.has(key)) continue
+    if (entity.type === 'zone') {
+      const projectId = String((entity.value as { projectId?: unknown }).projectId ?? '')
+      if (projectId && shouldSkipZoneDeleteWhenProjectDeleted(previousProjectIds, currentProjectIds, projectId)) continue
+    }
     changes.push({
       entityType: entity.type, entityId: entity.id, operation: 'delete',
       payload: entity.value, basePayload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
