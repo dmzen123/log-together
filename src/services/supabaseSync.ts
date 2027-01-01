@@ -18,7 +18,7 @@ import {
 } from './storage'
 import { mergeThreeWay, requireRemoteRowForUpdate } from './merge'
 import { getProjectReleaseBlockers } from './projectLocalData'
-import { hasRemoteMutationConfirmation } from './syncQueue'
+import { hasPreviouslyAppliedDelete, hasRemoteMutationConfirmation } from './syncQueue'
 import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
 import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
@@ -303,7 +303,7 @@ async function wasAlreadyApplied(item: SyncQueueItem, userId: string): Promise<b
         '&entity_type=eq.observation&entity_id=eq.' + encodeURIComponent(item.entityId) +
         '&select=idempotency_key&limit=20',
       )
-      if (priorDeletes.some(row => String(row.idempotency_key ?? '').includes(':delete:'))) return true
+      if (hasPreviouslyAppliedDelete(priorDeletes.map(row => String(row.idempotency_key ?? '')), item.entityType, item.entityId)) return true
     }
     return false
   }
