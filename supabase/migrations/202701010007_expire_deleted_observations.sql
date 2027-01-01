@@ -1,4 +1,6 @@
 -- Keep expired observation IDs as tombstones so stale offline devices cannot recreate them.
+create index if not exists idx_observations_deleted_at_expiry
+  on public.observations(deleted_at) where deleted_at is not null;
 create table if not exists public.observation_purge_tombstones (
   observation_id uuid primary key,
   project_id uuid not null,
