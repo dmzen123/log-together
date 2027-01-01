@@ -37,3 +37,18 @@ export function observationSnapshotsEqual(before: unknown, after: unknown): bool
   }
   return JSON.stringify(comparable(before)) === JSON.stringify(comparable(after))
 }
+
+
+/** PostgREST may return HTTP 204/200 with no rows when RLS filters a mutation. */
+export function hasRemoteMutationConfirmation(rows: unknown): boolean {
+  return Array.isArray(rows) && rows.length > 0
+}
+
+/** Zone rows are removed by the database cascade when their parent case is deleted. */
+export function shouldSkipZoneDeleteWhenProjectDeleted(
+  previousProjectIds: readonly string[],
+  currentProjectIds: readonly string[],
+  projectId: string,
+): boolean {
+  return previousProjectIds.includes(projectId) && !currentProjectIds.includes(projectId)
+}
