@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeDownloadedProject, shouldAppendDownloadedProject } from '../src/services/projectMerge.ts'
+import { mergeDownloadedCaseData, mergeDownloadedProject, shouldAppendDownloadedProject } from '../src/services/projectMerge.ts'
 
 const project = (overrides = {}) => ({
   id: 'case-1', name: '本機案件名稱', description: '本機描述',
@@ -90,4 +90,46 @@ test('cloud refresh preserves the local-only released-history marker', () => {
   const merged = mergeDownloadedProject(local, cloud, new Set())
   assert.equal(merged.name, '雲端最新案件名稱')
   assert.equal(merged.localDataReleased, true)
+})
+
+test('case history download merges into the latest workspace without losing unrelated case edits', () => {
+  const caseA = project({ remoteId: 'case-1', syncStatus: 'synced' })
+  const caseB = project({ id: 'case-2', name: '另一案件', zones: [{ id: 'zone-b', name: '分區 B', sortOrder: 0 }] })
+  const record = (id, projectId, species) => ({
+    id, projectId, zoneId: projectId === 'case-1' ? 'zone-1' : 'zone-b',
+    species, count: 1, surveyDate: '2026-01-01', surveyTime: '08:00',
+    habitat: '', behavior: '', notes: '', createdAt: '', updatedAt: '',
+  })
+  const localData = {
+    version: 3,
+    projects: [caseA, caseB],
+    records: [
+      record('record-a-stale', 'case-1', '舊雲端資料'),
+      record('record-a-pending', 'case-1', '尚未同步紀錄'),
+      record('record-b-new', 'case-2', '另一案件剛新增'),
+    ],
+    photos: [
+      { id: 'photo-pending', observationId: 'record-a-pending', localUri: 'data:image/jpeg;base64,AA==', mimeType: 'image/jpeg', fileSizeBytes: 1, createdAt: '' },
+      { id: 'photo-b', observationId: 'record-b-new', localUri: 'data:image/jpeg;base64,AA==', mimeType: 'image/jpeg', fileSizeBytes: 1, createdAt: '' },
+    ],
+    recordHistory: [
+      { id: 'history-pending', recordId: 'record-a-pending', changedAt: '', before: {}, after: {} },
+      { id: 'history-b', recordId: 'record-b-new', changedAt: '', before: {}, after: {} },
+    ],
+    attendanceEvents: [], gpsTracks: [], gpsTrackPoints: [], speciesCatalog: [], habitats: [], behaviors: [],
+  }
+  const cloud = {
+    project: project({ name: '雲端案件最新名稱', zones: [{ id: 'zone-1', name: '雲端分區', sortOrder: 0 }] }),
+    records: [record('record-a-cloud', 'case-1', '雲端新紀錄')],
+    photos: [],
+    recordHistory: [],
+  }
+  const merged = mergeDownloadedCaseData(localData, 'case-1', cloud, new Set([
+    'observation:record-a-pending', 'photo:photo-pending', 'observation_history:history-pending',
+  ]))
+  assert.deepEqual(merged.records.map(item => item.id).sort(), ['record-a-cloud', 'record-a-pending', 'record-b-new'].sort())
+  assert.deepEqual(merged.photos.map(item => item.id).sort(), ['photo-pending', 'photo-b'].sort())
+  assert.deepEqual(merged.recordHistory.map(item => item.id).sort(), ['history-pending', 'history-b'].sort())
+  assert.equal(merged.projects.find(item => item.id === 'case-1').name, '雲端案件最新名稱')
+  assert.equal(merged.records.find(item => item.id === 'record-b-new').species, '另一案件剛新增')
 })
