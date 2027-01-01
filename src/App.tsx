@@ -561,6 +561,16 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const releaseProjectLocalData = async (project: Project) => {
     if (!profile || offline) { setNotice('釋放本機空間前必須連線確認雲端備份'); return }
     if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
+    // iOS Safari may suppress native dialogs after an async boundary. Ask for
+    // confirmation synchronously while the button click still has user activation.
+    const confirmed = window.confirm(`即將檢查「${project.name}」的雲端備份。
+
+只有在確認案件、分區、調查紀錄、照片及修改歷史都已完整保存，且沒有待同步項目後，才會釋放本機資料。
+
+釋放只影響此裝置，不會刪除雲端資料；若檢查未通過，資料會完整保留。
+
+要開始檢查並在安全時釋放本機資料嗎？`)
+    if (!confirmed) return
     setStorageBusyProjectId(project.id)
     downloadRunningRef.current = true
     setSyncDownloadRunning(true)
@@ -580,8 +590,6 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('目前不能釋放本機資料：' + verification.reasons.join('；'))
         return
       }
-      const confirmed = window.confirm(`已確認雲端保存此案件的本機資料。\n\n案件：${project.name}\n調查紀錄：${verification.localRecords} 筆\n照片：${verification.localPhotos} 張\n修改歷史：${verification.localHistory} 筆\n\n釋放後只會移除此裝置的案件紀錄與照片快取，不會刪除雲端資料、案件及分區。日後仍可重新下載。\n\n確定釋放本機空間嗎？`)
-      if (!confirmed) return
       await waitForGpsStorageIdle()
       const latestData = await loadAppData({ includeGpsTrackPoints: false })
       const latestProject = latestData.projects.find(item => item.id === project.id)
