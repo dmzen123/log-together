@@ -908,17 +908,21 @@ export async function loadAllGpsTrackPoints(tracks: GpsTrack[]): Promise<GpsTrac
   return result
 }
 
-async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack[]): Promise<void> {
+async function appendBrowserGpsChanges(
+  points: GpsTrackPoint[],
+  tracks: GpsTrack[],
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
   if (points.length === 0 && tracks.length === 0) return
+  const changes = syncChanges ? collectSyncChanges(syncChanges.before, syncChanges.after) : []
+  const storeNames = changes.length ? [OBJECT_STORE, GPS_POINTS_STORE, SYNC_STORE] : [OBJECT_STORE, GPS_POINTS_STORE]
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const transaction = db.transaction(storeNames, 'readwrite')
       const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
       for (const point of points) gpsStore.put(point)
 
-      // Keep track metadata (recording/paused/completed status and names) in
-      // the workspace snapshot in the same transaction as the point append.
       const appStore = transaction.objectStore(OBJECT_STORE)
       const workspaceRequest = appStore.get(DATA_KEY)
       workspaceRequest.onsuccess = () => {
@@ -928,6 +932,18 @@ async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack
           return
         }
         appStore.put({ ...workspace, gpsTracks: tracks, gpsTrackPoints: [] }, DATA_KEY)
+        if (changes.length) {
+          const syncStore = transaction.objectStore(SYNC_STORE)
+          const queueRequest = syncStore.getAll()
+          queueRequest.onsuccess = () => {
+            try {
+              syncStore.clear()
+              for (const entry of buildSyncStoreEntries(queueRequest.result as SyncStoreItem[], changes, new Date().toISOString())) syncStore.put(entry)
+            } catch {
+              transaction.abort()
+            }
+          }
+        }
       }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS data'))
@@ -938,17 +954,35 @@ async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack
   }
 }
 
-async function writeToIndexedDB(data: AppData, preserveGpsPoints = false): Promise<void> {
+async function writeToIndexedDB(
+  data: AppData,
+  preserveGpsPoints = false,
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
+  const changes = syncChanges ? collectSyncChanges(syncChanges.before, syncChanges.after) : []
+  const storeNames = changes.length ? [OBJECT_STORE, GPS_POINTS_STORE, SYNC_STORE] : [OBJECT_STORE, GPS_POINTS_STORE]
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const transaction = db.transaction(storeNames, 'readwrite')
       const workspaceSnapshot = { ...data, gpsTrackPoints: [] }
       transaction.objectStore(OBJECT_STORE).put(workspaceSnapshot, DATA_KEY)
       if (!preserveGpsPoints) {
         const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
         gpsStore.clear()
         for (const point of data.gpsTrackPoints) gpsStore.put(point)
+      }
+      if (changes.length) {
+        const syncStore = transaction.objectStore(SYNC_STORE)
+        const queueRequest = syncStore.getAll()
+        queueRequest.onsuccess = () => {
+          try {
+            syncStore.clear()
+            for (const entry of buildSyncStoreEntries(queueRequest.result as SyncStoreItem[], changes, new Date().toISOString())) syncStore.put(entry)
+          } catch {
+            transaction.abort()
+          }
+        }
       }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local data'))
@@ -1808,6 +1842,35 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   return changes
 }
 
+function buildSyncStoreEntries(
+  existing: SyncStoreItem[],
+  changes: ReturnType<typeof collectSyncChanges>,
+  now: string,
+): SyncStoreItem[] {
+  const output: SyncStoreItem[] = existing
+    .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
+      !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
+    .map(item => {
+      if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
+      const change = changes.find(value => value.entityType === item.entityType && value.entityId === item.entityId)
+      if (!change) return item
+      const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
+      return { ...item, localValue: latestPayload[item.fieldName] ?? null }
+    })
+  for (const change of changes) {
+    const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
+    if (priorConflict?.kind === 'queue') {
+      output.push(refreshConflictedQueueItem(priorConflict, change, now))
+      continue
+    }
+    const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
+    if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
+    const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
+    output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
+  }
+  return output
+}
+
 async function persistSyncChanges(before: AppData | null, after: AppData, transactionAlreadyOpen = false): Promise<void> {
   if (!before || !activeAdapter) return
   const changes = collectSyncChanges(before, after)
@@ -1856,31 +1919,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
     }
     return
   }
-  const buildEntries = (existing: SyncStoreItem[]): SyncStoreItem[] => {
-    const output: SyncStoreItem[] = existing
-      .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
-        !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
-      .map(item => {
-        if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
-        const change = changes.find(value => value.entityType === item.entityType && value.entityId === item.entityId)
-        if (!change) return item
-        const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
-        return { ...item, localValue: latestPayload[item.fieldName] ?? null }
-      })
-    for (const change of changes) {
-      const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
-      if (priorConflict?.kind === 'queue') {
-        // Reuse the blocked queue entry; never create a pending duplicate.
-        output.push(refreshConflictedQueueItem(priorConflict, change, now))
-        continue
-      }
-      const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
-      if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
-      const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
-      output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
-    }
-    return output
-  }
+
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try {
@@ -1890,7 +1929,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
         const request = store.getAll()
         request.onsuccess = () => {
           const old = request.result as SyncStoreItem[]
-          const entries = buildEntries(old)
+          const entries = buildSyncStoreEntries(old, changes, now)
           store.clear()
           for (const entry of entries) store.put(entry)
         }
@@ -1902,7 +1941,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
     return
   }
   const queue = readLocalStorageSyncItems()
-  localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(buildEntries(queue)))
+  localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(buildSyncStoreEntries(queue, changes, now)))
 }
 
 function readLocalStorageSyncItems(): SyncStoreItem[] {
@@ -2189,7 +2228,11 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       if (!previous) throw new Error('GPS append baseline is unavailable')
       const committedPointCount = data.gpsTrackPoints.length
       const newPoints = data.gpsTrackPoints.slice(lastPersistedGpsPointCount)
-      await appendBrowserGpsChanges(newPoints, data.gpsTracks)
+      await appendBrowserGpsChanges(
+        newPoints,
+        data.gpsTracks,
+        previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+      )
       lastPersistedNativeSnapshot = {
         ...previous,
         // Preserve source identity so unrelated saves can keep GPS tables intact.
@@ -2259,8 +2302,11 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       data.gpsTracks === previous.gpsTracks &&
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount)
-    await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
-    if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+    await writeToIndexedDB(
+      snapshot,
+      preserveExistingGpsPoints,
+      previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+    )
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
