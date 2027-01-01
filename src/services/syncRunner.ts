@@ -20,6 +20,7 @@ export type SyncQueueStore = {
   getDue(limit: number): Promise<SyncQueueItem[]>
   markUploading(id: string): Promise<void>
   markFailed(id: string, message: string): Promise<void>
+  markRevoked(id: string, message: string): Promise<void>
   markConflicted(id: string, message: string): Promise<void>
   markSynced(id: string): Promise<void>
   recordConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void>
@@ -82,6 +83,10 @@ export async function runManualSyncWithStore(
         result.conflicted += 1
       } catch (error) {
         const message = error instanceof Error ? error.message : '未知同步錯誤'
+        if (/雲端資料已不存在或目前帳號已失去存取權/.test(message)) {
+          try { await store.markRevoked(item.id, '案件權限已撤銷；此筆本機變更不再上傳，原始本機資料仍保留供查看。') } catch { /* Continue processing other items. */ }
+          continue
+        }
         try { await store.markFailed(item.id, message) } catch { /* Continue processing other items. */ }
         result.failed += 1
       }
