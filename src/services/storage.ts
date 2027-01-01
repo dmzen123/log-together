@@ -1342,7 +1342,12 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
  * app_state remains a recovery snapshot until all future UI features use
  * table-level repositories and the migration path is proven on real devices.
  */
-async function writeNativeRelationalData(data: AppData, preserveGpsTables = false, preserveGpsPoints = preserveGpsTables): Promise<void> {
+async function writeNativeRelationalData(
+  data: AppData,
+  preserveGpsTables = false,
+  preserveGpsPoints = preserveGpsTables,
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
   const normalized = normalizeAppData(data)
   const now = new Date().toISOString()
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
@@ -1567,6 +1572,9 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
        ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
       [now],
     )
+    // Keep the app rows and their upload intents in the same SQLite transaction.
+    // A queue-write failure must roll back the data write as well.
+    if (syncChanges) await persistSyncChanges(syncChanges.before, syncChanges.after, true)
     await nativeExecute('COMMIT')
   } catch (error) {
     try {
@@ -1641,6 +1649,8 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
         [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
       )
     }
+    // GPS track metadata is syncable; enqueue its change before committing points/track rows.
+    await persistSyncChanges(previous, snapshot, true)
     await nativeExecute('COMMIT')
   } catch (error) {
     try {
@@ -1798,13 +1808,13 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   return changes
 }
 
-async function persistSyncChanges(before: AppData | null, after: AppData): Promise<void> {
+async function persistSyncChanges(before: AppData | null, after: AppData, transactionAlreadyOpen = false): Promise<void> {
   if (!before || !activeAdapter) return
   const changes = collectSyncChanges(before, after)
   if (!changes.length) return
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
-    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    if (!transactionAlreadyOpen) await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
       for (const change of changes) {
@@ -1839,8 +1849,11 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
           [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), (typeof prior?.base_payload_json === 'string' ? prior.base_payload_json : change.basePayload === undefined ? null : JSON.stringify(change.basePayload)), key, now, now])
       }
-      await nativeExecute('COMMIT')
-    } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
+      if (!transactionAlreadyOpen) await nativeExecute('COMMIT')
+    } catch (error) {
+      if (!transactionAlreadyOpen) { try { await nativeExecute('ROLLBACK') } catch {} }
+      throw error
+    }
     return
   }
   const buildEntries = (existing: SyncStoreItem[]): SyncStoreItem[] => {
@@ -2216,8 +2229,12 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
         data.gpsTracks === previous.gpsTracks &&
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
-      await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
-      if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+      await writeNativeRelationalData(
+        snapshot,
+        preserveGpsTables,
+        preserveGpsPoints,
+        previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+      )
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
