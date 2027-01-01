@@ -1,11 +1,13 @@
 import type { AppData, Project, Zone, SyncQueueItem } from './storage'
+import { isDeletedRecordExpired } from './deletedRecordRetention'
 
 /** A soft-deleted record that was never uploaded has no cloud row to back up.
  * It is a local-only tombstone, not a missing cloud copy; related local-only
  * attachments/history are released with the case after all actual queue work is clear.
  */
-export function isUnpublishedLocalTombstone(record: { deletedAt?: string; remoteId?: string; syncStatus?: string }): boolean {
-  return Boolean(record.deletedAt && !record.remoteId && record.syncStatus === 'local')
+export function isUnpublishedLocalTombstone(record: { deletedAt?: string; remoteId?: string; syncStatus?: string }, now = Date.now()): boolean {
+  // Preserve the normal 8-hour recovery window even though no cloud row exists.
+  return Boolean(record.deletedAt && isDeletedRecordExpired(record.deletedAt, now) && !record.remoteId && record.syncStatus === 'local')
 }
 
 /** A zone may carry its own cloud identity even when its parent case cache is stale. */
