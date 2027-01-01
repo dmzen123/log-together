@@ -525,6 +525,42 @@ export async function fetchProjectAttendanceGaps(): Promise<ProjectAttendanceGap
   return await response.json() as ProjectAttendanceGap[]
 }
 
+export type AdminAttendanceEvent = {
+  event_id: string
+  user_id: string
+  account_name: string
+  nickname: string
+  event_type: 'clock_in' | 'clock_out'
+  recorded_at: string
+  latitude: number | null
+  longitude: number | null
+  accuracy_m: number | null
+}
+
+/** Reads the complete attendance history through the sysadmin-only RPC. */
+export async function fetchAllAttendanceEvents(startDate = '', endDate = '', userId = ''): Promise<AdminAttendanceEvent[]> {
+  const result: AdminAttendanceEvent[] = []
+  let offset = 0
+  const limit = 1000
+  while (true) {
+    const response = await api('/rest/v1/rpc/list_all_attendance_events', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_start_date: startDate || null,
+        p_end_date: endDate || null,
+        p_user_id: userId || null,
+        p_limit: limit,
+        p_offset: offset,
+      }),
+    })
+    const batch = await response.json() as AdminAttendanceEvent[]
+    result.push(...batch)
+    if (batch.length < limit) break
+    offset += limit
+  }
+  return result
+}
+
 export type RemoteWorkspace = {
   projects: Project[]
   records: SurveyRecord[]
