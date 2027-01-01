@@ -588,6 +588,19 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
   return { project, records, photos, recordHistory }
 }
 
+/** A synced case can only be deleted when the cloud confirms it has no observations,
+ * including soft-deleted rows retained for history.
+ */
+export async function verifyProjectHasNoCloudObservations(projectId: string): Promise<void> {
+  const encodedId = encodeURIComponent(projectId)
+  const [projectRows, observationRows] = await Promise.all([
+    rows('/rest/v1/projects?id=eq.' + encodedId + '&select=id&limit=1'),
+    rows('/rest/v1/observations?project_id=eq.' + encodedId + '&select=id&limit=1'),
+  ])
+  if (projectRows.length !== 1) throw new Error('無法確認雲端案件仍存在或目前帳號沒有刪除權限；為保護資料，已取消刪除。')
+  if (observationRows.length) throw new Error('雲端仍保留此案件的調查紀錄（包含已刪除紀錄），不可刪除案件。')
+}
+
 export type ProjectBackupVerification = {
   safe: boolean
   reasons: string[]
