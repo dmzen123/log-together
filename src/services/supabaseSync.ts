@@ -334,6 +334,12 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       }
       if (await wasAlreadyApplied(item, userId)) return { status: 'accepted' }
       const originalPayload = obj(item.payload)
+      // A project update/delete by a former member must never be treated as a
+      // successful no-op: PostgREST can return an empty response under RLS.
+      if (item.entityType === 'project' && item.operation !== 'create') {
+        const projectId = String(originalPayload.id ?? item.entityId)
+        if (!await isProjectMember(projectId)) throw new Error('雲端資料已不存在或目前帳號已失去存取權')
+      }
       const merged = await mergeAgainstRemote(item, originalPayload)
       if (merged.conflicts.length) return { status: 'conflict', conflicts: merged.conflicts }
       const p = merged.payload
