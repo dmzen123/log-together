@@ -4,7 +4,7 @@ import { LocalNotifications } from '@capacitor/local-notifications'
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation'
 import './App.css'
 import { appendGpsTrackPoints, createEmptyAppData, createId, deleteGpsTrackPointsForTrack, resetGpsPointAppendFailure, loadAllGpsTrackPoints, loadAppData, loadGpsTrackLastPoint, loadGpsTrackPointCounts, loadGpsTrackPointsAfter, loadGpsTrackPointsAfterTime, recoverInterruptedGpsMerges, isGpsMergePending, saveAppData, waitForGpsStorageIdle, listSyncQueue, listSyncConflicts, retryFailedSyncQueue, resolveSyncConflict, recoverInterruptedSyncQueue, type SyncQueueItem, type SyncConflictItem, type AppData, type Project, type SpeciesCatalogEntry, type SurveyRecord, type Zone, type GpsTrack, type GpsTrackPoint, type ObservationPhoto } from './services/storage'
-import { downloadXlsx, type XlsxCell } from './services/xlsx'
+import { createXlsxBytes, downloadXlsx, downloadZip, type XlsxCell } from './services/xlsx'
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
@@ -1425,7 +1425,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     }
   }
 
-  function exportProjectExcel(project: Project) {
+  function buildProjectExport(project: Project) {
     const projectZones = [...project.zones].sort((a, b) => a.sortOrder - b.sortOrder)
     const zoneOrder = new Map(projectZones.map((zone, index) => [zone.id, index]))
     const projectRecords = data.records
@@ -1455,12 +1455,55 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       ['分區清單', projectZones.map(zone => zone.name).join('、')],
       ['有效調查紀錄筆數', projectRecords.length],
     ]
-    const safeName = project.name.replace(/[\\\\/?%*:|"<>]/g, '_').trim() || '案件'
-    downloadXlsx([
+    const sheets = [
       { name: '調查紀錄', rows: recordRows },
       { name: '案件資訊', rows: infoRows },
-    ], `${safeName}_調查紀錄.xlsx`)
-    setNotice(`已匯出「${project.name}」：${projectRecords.length} 筆調查紀錄。`)
+    ]
+    const metadata = {
+      caseName: project.name,
+      status: project.status,
+      members: project.members ?? [],
+      startDate: project.startDate,
+      endDate: project.endDate,
+      surveyDates: [...new Set(surveyDates)],
+      zones: projectZones.map(zone => ({ id: zone.id, name: zone.name })),
+      validRecordCount: projectRecords.length,
+    }
+    return { sheets, projectRecords, metadata }
+  }
+
+  function exportProjectExcel(project: Project) {
+    const bundle = buildProjectExport(project)
+    const safeName = project.name.replace(/[\\\\/?%*:|"<>]/g, '_').trim() || '案件'
+    downloadXlsx(bundle.sheets, `${safeName}_調查紀錄.xlsx`)
+    setNotice(`已匯出「${project.name}」：${bundle.projectRecords.length} 筆調查紀錄。`)
+  }
+
+  async function exportProjectZip(project: Project) {
+    const bundle = buildProjectExport(project)
+    const safeName = project.name.replace(/[\\\\/?%*:|"<>]/g, '_').trim() || '案件'
+    setStorageBusyProjectId(project.id)
+    try {
+      const files: { path: string; data: Uint8Array }[] = [
+        { path: '案件資訊.json', data: new TextEncoder().encode(JSON.stringify(bundle.metadata, null, 2)) },
+        { path: `${safeName}_調查紀錄.xlsx`, data: createXlsxBytes(bundle.sheets) },
+      ]
+      const recordIds = new Set(bundle.projectRecords.map(record => record.id))
+      const photos = data.photos.filter(photo => recordIds.has(photo.observationId))
+      for (const photo of photos) {
+        if (!photo.localUri) throw new Error(`照片 ${photo.id} 尚未下載到本機，請先下載案件歷史資料後再完整下載。`)
+        const response = await fetch(photo.localUri)
+        if (!response.ok) throw new Error(`照片 ${photo.id} 讀取失敗，ZIP 未建立完成。`)
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        files.push({ path: `照片/${photo.observationId}/${photo.id}.jpg`, data: bytes })
+      }
+      downloadZip(files, `${safeName}_完整下載.zip`)
+      setNotice(`已建立「${project.name}」完整下載：${bundle.projectRecords.length} 筆紀錄、${photos.length} 張照片；GPS 軌跡不包含在案件下載中。`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '案件完整下載失敗；本機與雲端原始資料未變更')
+    } finally {
+      setStorageBusyProjectId('')
+    }
   }
 
   async function exportWorkbook(source: 'history' | 'attendance') {
@@ -1984,7 +2027,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         </>}
         {page === 'projects' && <>{attendanceGaps.length > 0 && <section className="admin-stats-panel"><div className="section-heading"><div><h2>案件出勤提醒</h2><p>以下成員已同步案件調查紀錄，但案件日期範圍內尚未找到上班打卡。</p></div><button className="text-button" onClick={() => void refreshAttendanceGaps()} disabled={attendanceGapLoading}>{attendanceGapLoading ? '檢查中…' : '重新檢查'}</button></div><div className="admin-project-stat-list">{attendanceGaps.map(gap => <div key={gap.project_id + ':' + gap.member_user_id}><span><strong>{gap.project_name} · {gap.member_nickname}</strong><small>{gap.start_date} ～ {gap.end_date}</small></span><b>缺少上班打卡</b></div>)}</div></section>}<div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
           {projectForm && <div className="form-panel"><h3>{editingProjectId ? '修改案件' : '建立新案件'}</h3><div className="form-grid"><label>案件名稱<input value={projectDraft.name} onChange={e => setProjectDraft({ ...projectDraft, name: e.target.value })} placeholder="例如：1151012-1019 大雪山"/></label><label>案件說明（選填）<input value={projectDraft.description} onChange={e => setProjectDraft({ ...projectDraft, description: e.target.value })} placeholder="簡短說明"/></label></div><div className="form-actions"><button className="secondary-button" onClick={() => setProjectForm(false)}>取消</button><button className="primary-button" onClick={saveProject}>保存案件</button></div></div>}
-          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="row-actions"><button className="secondary-button" onClick={() => exportProjectExcel(p)}>Excel 下載</button>{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button>{canManageProject(p) && <><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{!data.records.some(record => record.projectId === p.id) && <button className="secondary-button" onClick={() => deleteEmptyProject(p)}>刪除空案件</button>}{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
+          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="row-actions"><button className="secondary-button" onClick={() => exportProjectExcel(p)}>Excel 下載</button><button className="secondary-button" onClick={() => void exportProjectZip(p)} disabled={storageBusyProjectId === p.id}>{storageBusyProjectId === p.id ? "打包中…" : "完整下載 ZIP"}</button>{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button>{canManageProject(p) && <><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{!data.records.some(record => record.projectId === p.id) && <button className="secondary-button" onClick={() => deleteEmptyProject(p)}>刪除空案件</button>}{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
         </>}
         {page === 'zones' && <><div className="page-heading"><div><div className="eyebrow">PROJECT ZONES</div><h1>{selectedProject?.name ?? '案件分區'}</h1><p>選擇分區後，才能新增該分區的調查紀錄。</p></div><button className="outline-button" onClick={() => setPage('projects')}>← 返回案件</button></div>
           {selectedProject ? <><div className="section-heading"><div><h2>調查分區</h2><p>{selectedProjectReadOnly ? '案件已完成或封存，目前為唯讀狀態。' : '分區依照設定順序排列。'}</p></div><button className="primary-button" onClick={() => { setZoneName(''); setZoneForm(true) }} disabled={selectedProjectReadOnly || !canManageProject(selectedProject)}>＋ 新增分區</button></div>{zoneForm && <div className="form-panel"><h3>新增分區</h3><label>分區名稱<input value={zoneName} onChange={e => setZoneName(e.target.value)} placeholder="例如：大雪山基地"/></label><div className="form-actions"><button className="secondary-button" onClick={() => { setZoneName(''); setZoneForm(false) }}>取消</button><button className="primary-button" onClick={addZone}>保存分區</button></div></div>}<div className="project-list">{[...selectedProject.zones].sort((a,b) => a.sortOrder-b.sortOrder).map((z, i) => <div className="project-row" key={z.id}><div className="project-symbol">⌖</div><div className="project-info"><h3>{z.name}</h3><p>{records.filter(r => r.zoneId === z.id && !r.deletedAt).length} 筆調查紀錄</p></div><div className="row-actions"><button className="outline-button" onClick={() => { setSelectedZoneId(z.id); setPage('records') }}>進入分區 →</button>{canManageProject(selectedProject) && <><button className="secondary-button" onClick={() => moveZone(z.id, -1)} disabled={selectedProjectReadOnly || i === 0}>上移</button><button className="secondary-button" onClick={() => moveZone(z.id, 1)} disabled={selectedProjectReadOnly || i === selectedProject.zones.length - 1}>下移</button><button className="secondary-button" onClick={() => renameZone(z)} disabled={selectedProjectReadOnly}>改名</button><button className="secondary-button" onClick={() => deleteZone(z)} disabled={selectedProjectReadOnly}>刪除</button></>}</div></div>)}</div></> : <div className="empty-panel"><p>請先從我的案件選擇案件。</p><button className="primary-button" onClick={() => setPage('projects')}>前往我的案件</button></div>}
