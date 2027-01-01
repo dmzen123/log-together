@@ -73,7 +73,7 @@ Deno.serve(async (request) => {
       return json({ error: "帳號不可空白、不可含空格，最多 64 個字元" }, 400);
     }
     if (password.length < 6) return json({ error: "密碼至少需要 6 個字元" }, 400);
-    if (!["member", "regional_admin", "system_admin"].includes(String(role))) {
+    if (!["member", "administrative_admin", "system_admin"].includes(String(role))) {
       return json({ error: "Invalid account role" }, 400);
     }
 
@@ -111,7 +111,7 @@ Deno.serve(async (request) => {
     const userId = typeof input.userId === "string" ? input.userId : "";
     const patch: Record<string, string> = {};
     if (typeof input.nickname === "string" && input.nickname.trim()) patch.nickname = input.nickname.trim();
-    if (["member", "regional_admin", "system_admin"].includes(String(input.role))) patch.role = String(input.role);
+    if (["member", "administrative_admin", "system_admin"].includes(String(input.role))) patch.role = String(input.role);
     if (["approved", "disabled"].includes(String(input.approvalStatus))) patch.approval_status = String(input.approvalStatus);
     if (!userId || !Object.keys(patch).length) return json({ error: "No valid account changes supplied" }, 400);
     const { data: targetProfile } = await admin.from("user_profiles")
