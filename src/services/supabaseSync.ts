@@ -18,7 +18,7 @@ import {
 } from './storage'
 import { mergeThreeWay, requireRemoteRowForUpdate } from './merge'
 import { getProjectReleaseBlockers } from './projectLocalData'
-import { hasRemoteMutationConfirmation } from './syncQueue'
+import { hasPreviouslyAppliedDelete, hasRemoteMutationConfirmation } from './syncQueue'
 import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
 import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
@@ -293,7 +293,20 @@ async function pushPhoto(payload: JsonRow): Promise<void> {
 }
 async function wasAlreadyApplied(item: SyncQueueItem, userId: string): Promise<boolean> {
   const existing = await rows('/rest/v1/sync_idempotency?idempotency_key=eq.' + encodeURIComponent(item.idempotencyKey) + '&select=idempotency_key,user_id,entity_type,entity_id&limit=1')
-  if (!existing.length) return false
+  if (!existing.length) {
+    // A retry may have a newly generated queue key even though this same
+    // account already completed a delete for the same observation. This can
+    // happen after membership changes make the deleted row invisible under RLS.
+    if (item.operation === 'delete' && item.entityType === 'observation') {
+      const priorDeletes = await rows(
+        '/rest/v1/sync_idempotency?user_id=eq.' + encodeURIComponent(userId) +
+        '&entity_type=eq.observation&entity_id=eq.' + encodeURIComponent(item.entityId) +
+        '&select=idempotency_key&limit=20',
+      )
+      if (hasPreviouslyAppliedDelete(priorDeletes.map(row => String(row.idempotency_key ?? '')), item.entityType, item.entityId)) return true
+    }
+    return false
+  }
   const applied = existing[0]
   // An idempotency key may only acknowledge the exact operation target
   // recorded by this account. A stale/corrupt queue item must never be

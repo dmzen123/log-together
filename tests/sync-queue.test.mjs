@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted, getCascadeDeletedZoneIds } from '../src/services/syncQueue.ts'
+import { hasPreviouslyAppliedDelete, hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted, getCascadeDeletedZoneIds } from '../src/services/syncQueue.ts'
 
 const deletion = { entityType: 'observation', entityId: 'record-1', operation: 'delete' }
+
+test('recognizes a completed delete when a retry has a new queue idempotency key', () => {
+  const priorKey = 'observation:record-1:delete:2027-01-01T04:37:13.569Z'
+  assert.equal(hasPreviouslyAppliedDelete([priorKey], 'observation', 'record-1'), true)
+  assert.equal(hasPreviouslyAppliedDelete([priorKey], 'observation', 'record-2'), false)
+  assert.equal(hasPreviouslyAppliedDelete([priorKey], 'gps_track', 'record-1'), false)
+  assert.equal(hasPreviouslyAppliedDelete(['observation:record-1:create:2027-01-01T04:37:13.569Z'], 'observation', 'record-1'), false)
+})
 
 test('does not requeue a delete already accepted by the cloud', () => {
   const existing = [{ ...deletion, status: 'synced' }]
