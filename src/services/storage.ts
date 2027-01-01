@@ -2622,6 +2622,12 @@ export function markSyncQueueItemConflicted(id: string, message: string): Promis
 export function markSyncQueueItemRevoked(id: string, message: string): Promise<void> {
   return enqueueAppDataWrite(() => performMarkSyncQueueItemRevoked(id, message))
 }
+export async function settleRevokedSyncQueueItems(): Promise<number> {
+  const rows = await listSyncQueue()
+  const revoked = rows.filter(item => item.status === 'failed' && /雲端資料已不存在或目前帳號已失去存取權/.test(item.lastError ?? ''))
+  for (const item of revoked) await markSyncQueueItemRevoked(item.id, '案件權限已撤銷；此筆本機變更不再上傳，原始本機資料仍保留供查看。')
+  return revoked.length
+}
 export function markSyncQueueItemSynced(id: string): Promise<void> {
   return enqueueAppDataWrite(() => performMarkSyncQueueItemSynced(id))
 }
