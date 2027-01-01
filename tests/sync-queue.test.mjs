@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted } from '../src/services/syncQueue.ts'
+import { hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted, getCascadeDeletedZoneIds } from '../src/services/syncQueue.ts'
 
 const deletion = { entityType: 'observation', entityId: 'record-1', operation: 'delete' }
 
@@ -43,4 +43,12 @@ test('case deletion relies on the database cascade instead of queueing zone dele
   assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], [], 'case-1'), true)
   assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], ['case-1'], 'case-1'), false)
   assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], [], 'other-case'), false)
+})
+
+
+test('collects child zones that the cloud removes with a parent case', () => {
+  assert.deepEqual(getCascadeDeletedZoneIds([
+    { entityType: 'project', operation: 'delete', payload: { zones: [{ id: 'zone-1' }, { id: 'zone-2' }] } },
+    { entityType: 'zone', operation: 'delete', payload: { id: 'zone-3' } },
+  ]), ['zone-1', 'zone-2'])
 })
