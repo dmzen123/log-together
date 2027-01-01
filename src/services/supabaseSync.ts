@@ -601,6 +601,21 @@ export async function verifyProjectHasNoCloudObservations(projectId: string): Pr
   if (observationRows.length) throw new Error('雲端仍保留此案件的調查紀錄（包含已刪除紀錄），不可刪除案件。')
 }
 
+/** A zone can only be deleted when the cloud confirms it has no observations,
+ * including soft-deleted rows retained for history. This also protects cases
+ * whose historical records have been released from the current device.
+ */
+export async function verifyZoneHasNoCloudObservations(zoneId: string): Promise<void> {
+  if (!zoneId.trim()) throw new Error('分區識別碼不可空白；為保護資料，已取消刪除。')
+  const encodedId = encodeURIComponent(zoneId)
+  const [zoneRows, observationRows] = await Promise.all([
+    rows('/rest/v1/zones?id=eq.' + encodedId + '&select=id&limit=1'),
+    rows('/rest/v1/observations?zone_id=eq.' + encodedId + '&select=id&limit=1'),
+  ])
+  if (zoneRows.length !== 1) throw new Error('無法確認雲端分區仍存在或目前帳號沒有存取權；為保護資料，已取消刪除。')
+  if (observationRows.length) throw new Error('雲端仍保留此分區的調查紀錄（包含已刪除紀錄），不可刪除分區。')
+}
+
 export type ProjectBackupVerification = {
   safe: boolean
   reasons: string[]
