@@ -1897,7 +1897,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
     try {
       const cascadedZoneIds = getCascadeDeletedZoneIds(changes)
       for (const zoneId of cascadedZoneIds) {
-        await nativeRun("DELETE FROM sync_queue WHERE entity_type = 'zone' AND entity_id = ? AND status IN ('pending', 'failed', 'conflict')", [zoneId])
+        await nativeRun("DELETE FROM sync_queue WHERE entity_type = 'zone' AND entity_id = ? AND status IN ('pending', 'uploading', 'failed', 'conflict')", [zoneId])
         await nativeRun("DELETE FROM sync_conflicts WHERE entity_type = 'zone' AND entity_id = ?", [zoneId])
       }
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
