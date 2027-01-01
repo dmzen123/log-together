@@ -12,7 +12,7 @@ import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabas
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedCaseData, mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
-import { countProjectLocalData, markProjectDataPresent, removeProjectSurveyDataLocally } from './services/projectLocalData'
+import { countProjectLocalData, markProjectDataPresent, removeProjectSurveyDataLocally, requiresCloudZoneDeletionVerification } from './services/projectLocalData'
 import { markGpsTrackDownloadPending } from './services/gpsTrackLocalData'
 import CaseMemberManagement from './components/CaseMemberManagement'
 
@@ -1772,7 +1772,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('此分區仍有調查紀錄待同步或待處理；請先完成同步，避免刪除分區時遺失紀錄。')
         return
       }
-      if (selectedProject.remoteId || selectedProject.syncStatus === 'synced') {
+      if (requiresCloudZoneDeletionVerification(selectedProject, zone)) {
         if (offline || !profile) {
           setNotice('此分區已有雲端資料，請連線登入後確認雲端沒有任何調查紀錄，再刪除分區。')
           return
