@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual } from '../src/services/syncQueue.ts'
+import { hasAlreadySyncedDelete, observationSnapshotsEqual, hasRemoteMutationConfirmation, shouldSkipZoneDeleteWhenProjectDeleted } from '../src/services/syncQueue.ts'
 
 const deletion = { entityType: 'observation', entityId: 'record-1', operation: 'delete' }
 
@@ -29,4 +29,18 @@ test('still detects changes to actual observation fields', () => {
   const before = { id: 'record-1', species: '白頭翁', count: 1, authorUserId: 'local-user' }
   const after = { ...before, count: 2, authorUserId: 'user-123' }
   assert.equal(observationSnapshotsEqual(before, after), false)
+})
+
+
+test('does not treat a filtered or empty cloud mutation response as success', () => {
+  assert.equal(hasRemoteMutationConfirmation([]), false)
+  assert.equal(hasRemoteMutationConfirmation(null), false)
+  assert.equal(hasRemoteMutationConfirmation({ id: 'project-1' }), false)
+  assert.equal(hasRemoteMutationConfirmation([{ id: 'project-1' }]), true)
+})
+
+test('case deletion relies on the database cascade instead of queueing zone deletes', () => {
+  assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], [], 'case-1'), true)
+  assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], ['case-1'], 'case-1'), false)
+  assert.equal(shouldSkipZoneDeleteWhenProjectDeleted(['case-1'], [], 'other-case'), false)
 })
