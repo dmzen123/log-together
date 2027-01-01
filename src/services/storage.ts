@@ -1776,7 +1776,7 @@ export type SyncQueueItem = {
   payload: unknown
   basePayload?: unknown
   idempotencyKey: string
-  status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict'
+  status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict' | 'revoked'
   attemptCount: number
   lastError?: string
   lastAttemptAt?: string
@@ -2094,6 +2094,21 @@ async function performMarkSyncQueueItemConflicted(id: string, message: string): 
   const all = await readAllBrowserSyncItems()
   const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
     ? { ...entry, status: 'conflict' as const, lastError: message.slice(0, 1000), updatedAt: now }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
+}
+
+async function performMarkSyncQueueItemRevoked(id: string, message: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  const safeMessage = message.slice(0, 1000)
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'revoked', last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?", [safeMessage, now, id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
+    ? { ...entry, status: 'revoked' as const, lastError: safeMessage, nextAttemptAt: undefined, updatedAt: now }
     : entry)
   await writeAllBrowserSyncItems(updated)
 }
@@ -2603,6 +2618,9 @@ export function markSyncQueueItemFailed(id: string, errorMessage: string): Promi
 }
 export function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
   return enqueueAppDataWrite(() => performMarkSyncQueueItemConflicted(id, message))
+}
+export function markSyncQueueItemRevoked(id: string, message: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemRevoked(id, message))
 }
 export function markSyncQueueItemSynced(id: string): Promise<void> {
   return enqueueAppDataWrite(() => performMarkSyncQueueItemSynced(id))
