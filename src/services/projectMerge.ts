@@ -1,3 +1,5 @@
+import type { AppData, Project, SurveyRecord, ObservationPhoto, RecordHistory } from './storage'
+
 export type DownloadableZone = { id: string; [key: string]: unknown }
 export type DownloadableProject = {
   id: string
@@ -63,4 +65,61 @@ export function shouldAppendDownloadedProject(
   pendingKeys: ReadonlySet<string>,
 ): boolean {
   return !localProjectIds.has(projectId) && !pendingKeys.has('project:' + projectId)
+}
+
+/**
+ * Merge a downloaded case into the latest committed local workspace.
+ * Only the selected case is replaced; unrelated case edits remain untouched.
+ * Pending local entities win over cloud rows, including local creates absent
+ * from the remote snapshot.
+ */
+export function mergeDownloadedCaseData(
+  localData: AppData,
+  projectId: string,
+  cloud: { project: Project; records: SurveyRecord[]; photos: ObservationPhoto[]; recordHistory: RecordHistory[] },
+  pendingKeys: ReadonlySet<string>,
+): AppData {
+  const currentProject = localData.projects.find(item => item.id === projectId)
+  if (!currentProject) throw new Error('找不到本機案件資料')
+  const project = {
+    ...mergeDownloadedProject(currentProject, cloud.project, pendingKeys),
+    accessRevoked: false,
+    localDataReleased: false,
+  }
+  const localRecords = localData.records.filter(record => record.projectId === projectId)
+  const localRecordById = new Map(localRecords.map(record => [record.id, record]))
+  const remoteRecordIds = new Set(cloud.records.map(record => record.id))
+  const records = cloud.records.map(record =>
+    pendingKeys.has('observation:' + record.id) ? localRecordById.get(record.id) ?? record : record,
+  )
+  for (const record of localRecords) {
+    if (!remoteRecordIds.has(record.id) && pendingKeys.has('observation:' + record.id)) records.push(record)
+  }
+
+  const allRecordIds = new Set([...localRecords.map(record => record.id), ...cloud.records.map(record => record.id)])
+  const localPhotos = localData.photos.filter(photo => allRecordIds.has(photo.observationId))
+  const localPhotoById = new Map(localPhotos.map(photo => [photo.id, photo]))
+  const photos = cloud.photos.map(photo =>
+    pendingKeys.has('photo:' + photo.id) ? localPhotoById.get(photo.id) ?? photo : photo,
+  )
+  for (const photo of localPhotos) {
+    if (!cloud.photos.some(remote => remote.id === photo.id) && pendingKeys.has('photo:' + photo.id)) photos.push(photo)
+  }
+
+  const localHistory = localData.recordHistory.filter(item => allRecordIds.has(item.recordId))
+  const localHistoryById = new Map(localHistory.map(item => [item.id, item]))
+  const recordHistory = cloud.recordHistory.map(item =>
+    pendingKeys.has('observation_history:' + item.id) ? localHistoryById.get(item.id) ?? item : item,
+  )
+  for (const item of localHistory) {
+    if (!cloud.recordHistory.some(remote => remote.id === item.id) && pendingKeys.has('observation_history:' + item.id)) recordHistory.push(item)
+  }
+
+  return {
+    ...localData,
+    projects: localData.projects.map(item => item.id === projectId ? project : item),
+    records: [...localData.records.filter(record => record.projectId !== projectId), ...records],
+    photos: [...localData.photos.filter(photo => !allRecordIds.has(photo.observationId)), ...photos],
+    recordHistory: [...localData.recordHistory.filter(item => !allRecordIds.has(item.recordId)), ...recordHistory],
+  }
 }
