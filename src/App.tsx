@@ -425,6 +425,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const releasedTrackIds = data.gpsTracks.filter(track => track.localPointsReleased).map(track => track.id)
       const remote = await downloadSupabaseWorkspace(releasedProjectIds, releasedTrackIds)
       const pendingKeys = new Set(syncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
+      const purgedRecordIds = new Set(remote.purgedObservationIds)
       skipNextSyncQueueSaveRef.current = true
       setData(current => {
         const remoteProjects = new Map(remote.projects.map(item => [item.id, item]))
@@ -443,8 +444,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
           }
         }
         const releasedProjectSet = new Set(releasedProjectIds)
-        const releasedRecordIds = new Set(current.records.filter(record => releasedProjectSet.has(record.projectId)).map(record => record.id))
-        const records = current.records.filter(record => !releasedProjectSet.has(record.projectId))
+        const releasedRecordIds = new Set(current.records.filter(record => releasedProjectSet.has(record.projectId) || purgedRecordIds.has(record.id)).map(record => record.id))
+        const records = current.records.filter(record => !releasedProjectSet.has(record.projectId) && !purgedRecordIds.has(record.id))
         for (const cloud of remote.records) {
           const index = records.findIndex(local => local.id === cloud.id)
           if (index < 0) records.push(cloud)
@@ -499,7 +500,14 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const latestData = await loadAppData()
       const latestQueue = await listSyncQueue()
       const pendingKeys = new Set(latestQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
-      const nextData = mergeDownloadedCaseData(latestData, project.id, remote, pendingKeys)
+      const mergedData = mergeDownloadedCaseData(latestData, project.id, remote, pendingKeys)
+      const purgedRecordIds = new Set(remote.purgedObservationIds)
+      const nextData = {
+        ...mergedData,
+        records: mergedData.records.filter(record => !purgedRecordIds.has(record.id)),
+        photos: mergedData.photos.filter(photo => !purgedRecordIds.has(photo.observationId)),
+        recordHistory: mergedData.recordHistory.filter(item => !purgedRecordIds.has(item.recordId)),
+      }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(nextData)
