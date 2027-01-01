@@ -249,7 +249,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     base_payload_json TEXT,
     idempotency_key TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending'
-      CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
+      CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict', 'revoked')),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     last_attempt_at TEXT,
