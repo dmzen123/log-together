@@ -462,8 +462,9 @@ export type RemoteWorkspace = {
 }
 async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
   const objectKey = String(row.object_key ?? '')
+  if (!objectKey) throw new Error('雲端照片缺少檔案索引，無法確認照片內容；本次下載已停止')
   let localUri = ''
-  if (objectKey) {
+  {
     const signed = await api('/storage/v1/object/sign/observation-photos/' + objectKey.split('/').map(encodeURIComponent).join('/'), {
       method: 'POST', body: JSON.stringify({ expiresIn: 3600 }),
     })
