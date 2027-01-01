@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyLocalDatabaseSchema } from '../src/services/database/migrations.ts'
@@ -62,4 +63,15 @@ test('upgrades existing projects table with access revocation without deleting c
   assert.ok(db.statements.some(statement => statement.includes('ALTER TABLE gps_tracks ADD COLUMN local_points_released INTEGER NOT NULL DEFAULT 0')))
   assert.equal(db.statements.some(statement => statement.includes('DROP TABLE projects')), false)
   assert.equal(db.statements.at(-1), 'COMMIT')
+})
+
+
+test('cloud migration detaches GPS journeys and provisions the shared species catalogue', async () => {
+  const migration = await readFile(new URL('../supabase/migrations/202701010005_detach_gps_tracks_and_restore_species_catalog.sql', import.meta.url), 'utf8')
+  assert.match(migration, /alter table public\.gps_tracks drop column if exists project_id/i)
+  assert.match(migration, /create policy gps_tracks_owner_read/i)
+  assert.match(migration, /create policy gps_points_owner_write/i)
+  assert.match(migration, /create table if not exists public\.species_catalog/i)
+  assert.match(migration, /create policy species_catalog_admin_update/i)
+  assert.match(migration, /create policy species_catalog_admin_delete/i)
 })

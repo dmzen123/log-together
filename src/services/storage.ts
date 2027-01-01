@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
 import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
-import { hasAlreadySyncedDelete, observationSnapshotsEqual } from './syncQueue'
+import { getCascadeDeletedZoneIds, hasAlreadySyncedDelete, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
 import { createSecureId } from './secureId'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
@@ -1821,6 +1821,8 @@ function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: s
 function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] {
   const previous = syncEntityMap(before)
   const current = syncEntityMap(after)
+  const previousProjectIds = before.projects.map(project => project.id)
+  const currentProjectIds = after.projects.map(project => project.id)
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
   for (const [key, entity] of current) {
     const old = previous.get(key)
@@ -1838,6 +1840,10 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   }
   for (const [key, entity] of previous) {
     if (current.has(key)) continue
+    if (entity.type === 'zone') {
+      const projectId = String((entity.value as { projectId?: unknown }).projectId ?? '')
+      if (projectId && shouldSkipZoneDeleteWhenProjectDeleted(previousProjectIds, currentProjectIds, projectId)) continue
+    }
     changes.push({
       entityType: entity.type, entityId: entity.id, operation: 'delete',
       payload: entity.value, basePayload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
@@ -1851,7 +1857,10 @@ function buildSyncStoreEntries(
   changes: ReturnType<typeof collectSyncChanges>,
   now: string,
 ): SyncStoreItem[] {
+  const cascadedZoneIds = new Set(getCascadeDeletedZoneIds(changes))
   const output: SyncStoreItem[] = existing
+    .filter(item => !(item.entityType === 'zone' && cascadedZoneIds.has(item.entityId) &&
+      (item.kind === 'conflict' || item.status !== 'synced')))
     .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
       !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
     .map(item => {
@@ -1886,6 +1895,11 @@ async function persistSyncChanges(before: AppData | null, after: AppData, transa
   if (activeAdapter === 'sqlite') {
     if (!transactionAlreadyOpen) await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
+      const cascadedZoneIds = getCascadeDeletedZoneIds(changes)
+      for (const zoneId of cascadedZoneIds) {
+        await nativeRun("DELETE FROM sync_queue WHERE entity_type = 'zone' AND entity_id = ? AND status IN ('pending', 'uploading', 'failed', 'conflict')", [zoneId])
+        await nativeRun("DELETE FROM sync_conflicts WHERE entity_type = 'zone' AND entity_id = ?", [zoneId])
+      }
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
       const syncedDeleteRows = await nativeQuery("SELECT entity_type, entity_id, operation, status FROM sync_queue WHERE status = 'synced' AND operation = 'delete'")
       for (const change of changes) {

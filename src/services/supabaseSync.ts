@@ -18,6 +18,7 @@ import {
 } from './storage'
 import { mergeThreeWay, requireRemoteRowForUpdate } from './merge'
 import { getProjectReleaseBlockers } from './projectLocalData'
+import { hasRemoteMutationConfirmation } from './syncQueue'
 import { getGpsTrackReleaseBlockers } from './gpsTrackLocalData'
 import type { SyncQueueItem } from './storage'
 import type { SyncTransport, SyncPushResult, SyncFieldConflict } from './sync'
@@ -112,7 +113,14 @@ async function upsert(table: string, value: JsonRow): Promise<void> {
   })
 }
 async function remove(table: string, id: string): Promise<void> {
-  await api('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE', headers: { Prefer: 'return=minimal' } })
+  const response = await api('/rest/v1/' + table + '?id=eq.' + encodeURIComponent(id) + '&select=id', {
+    method: 'DELETE',
+    headers: { Prefer: 'return=representation' },
+  })
+  const removed = await response.json().catch(() => null)
+  if (!hasRemoteMutationConfirmation(removed)) {
+    throw new Error('雲端未確認刪除 ' + table + '（' + id + '）；為避免資料重新出現，這筆同步會保留待處理狀態。')
+  }
 }
 function obj(value: unknown): JsonRow {
   return value && typeof value === 'object' ? value as JsonRow : {}
@@ -312,9 +320,19 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       const p = merged.payload
       if (item.operation === 'delete') {
         if (item.entityType === 'observation') {
-          await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+          const response = await api('/rest/v1/observations?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,deleted_at', {
+            method: 'PATCH', body: JSON.stringify({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+            headers: { Prefer: 'return=representation' },
+          })
+          const updated = await response.json().catch(() => null)
+          if (!hasRemoteMutationConfirmation(updated)) throw new Error('雲端未確認調查紀錄刪除；這筆資料仍保留待同步，不會誤標為完成。')
         } else if (item.entityType === 'gps_track') {
-          await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId), { method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }), headers: { Prefer: 'return=minimal' } })
+          const response = await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,status,deleted_at', {
+            method: 'PATCH', body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
+            headers: { Prefer: 'return=representation' },
+          })
+          const updated = await response.json().catch(() => null)
+          if (!hasRemoteMutationConfirmation(updated)) throw new Error('雲端未確認 GPS 軌跡刪除；這筆資料仍保留待同步。')
         } else if (item.entityType === 'photo') {
           const photoRows = await rows('/rest/v1/observation_photos?id=eq.' + encodeURIComponent(item.entityId) + '&select=object_key&limit=1')
           const objectKey = String(photoRows[0]?.object_key ?? '')
@@ -415,11 +433,22 @@ export async function uploadSpeciesCatalogEntriesWithSummary(entries: SpeciesCat
       is_active: entry.isActive, updated_at: now, updated_by: userId,
     }
   })
-  await api('/rest/v1/species_catalog?on_conflict=id', {
+  const response = await api('/rest/v1/species_catalog?on_conflict=id&select=id,common_name,is_active', {
     method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     body: JSON.stringify(payload),
   })
+  const persisted = await response.json().catch(() => null)
+  if (!hasRemoteMutationConfirmation(persisted)) {
+    throw new Error('雲端沒有回傳物種名錄更新結果；為避免停用狀態在重新同步後復活，尚未更新本機名錄。')
+  }
+  const persistedByName = new Map((persisted as JsonRow[]).map(row => [String(row.common_name ?? '').trim().toLocaleLowerCase(), row]))
+  for (const entry of entries) {
+    const savedRow = persistedByName.get(entry.commonName.trim().toLocaleLowerCase())
+    if (!savedRow || Boolean(savedRow.is_active) !== entry.isActive) {
+      throw new Error('雲端未確認物種「' + entry.commonName + '」的啟用狀態；請保留目前資料並稍後重試。')
+    }
+  }
   const saved = entries.map(entry => ({
     ...entry,
     id: String(existingByName.get(entry.commonName.trim().toLocaleLowerCase())?.id ?? entry.id),
@@ -557,6 +586,19 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
     after: obj(row.after_json) as unknown as RecordHistory['after'],
   }))
   return { project, records, photos, recordHistory }
+}
+
+/** A synced case can only be deleted when the cloud confirms it has no observations,
+ * including soft-deleted rows retained for history.
+ */
+export async function verifyProjectHasNoCloudObservations(projectId: string): Promise<void> {
+  const encodedId = encodeURIComponent(projectId)
+  const [projectRows, observationRows] = await Promise.all([
+    rows('/rest/v1/projects?id=eq.' + encodedId + '&select=id&limit=1'),
+    rows('/rest/v1/observations?project_id=eq.' + encodedId + '&select=id&limit=1'),
+  ])
+  if (projectRows.length !== 1) throw new Error('無法確認雲端案件仍存在或目前帳號沒有刪除權限；為保護資料，已取消刪除。')
+  if (observationRows.length) throw new Error('雲端仍保留此案件的調查紀錄（包含已刪除紀錄），不可刪除案件。')
 }
 
 export type ProjectBackupVerification = {

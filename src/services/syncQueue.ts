@@ -37,3 +37,37 @@ export function observationSnapshotsEqual(before: unknown, after: unknown): bool
   }
   return JSON.stringify(comparable(before)) === JSON.stringify(comparable(after))
 }
+
+
+/** PostgREST may return HTTP 204/200 with no rows when RLS filters a mutation. */
+export function hasRemoteMutationConfirmation(rows: unknown): boolean {
+  return Array.isArray(rows) && rows.length > 0
+}
+
+/** Zone rows are removed by the database cascade when their parent case is deleted. */
+export function shouldSkipZoneDeleteWhenProjectDeleted(
+  previousProjectIds: readonly string[],
+  currentProjectIds: readonly string[],
+  projectId: string,
+): boolean {
+  return previousProjectIds.includes(projectId) && !currentProjectIds.includes(projectId)
+}
+
+
+/** Return zone IDs removed automatically with a deleted parent case. */
+export function getCascadeDeletedZoneIds(
+  changes: readonly { entityType: string; operation: string; payload?: unknown }[],
+): string[] {
+  const ids = new Set<string>()
+  for (const change of changes) {
+    if (change.entityType !== 'project' || change.operation !== 'delete' || !change.payload || typeof change.payload !== 'object') continue
+    const zones = (change.payload as { zones?: unknown }).zones
+    if (!Array.isArray(zones)) continue
+    for (const zone of zones) {
+      if (zone && typeof zone === 'object' && typeof (zone as { id?: unknown }).id === 'string') {
+        ids.add((zone as { id: string }).id)
+      }
+    }
+  }
+  return [...ids]
+}
