@@ -106,11 +106,17 @@ do $sync_test$ begin
      where id='81000000-0000-4000-8000-000000000001') <> 1 then
    raise exception 'A case administrator deleted another member photo metadata';
  end if;
- delete from storage.objects
- where bucket_id='observation-photos'
-   and name='11000000-0000-4000-8000-000000000002/41000000-0000-4000-8000-000000000001/81000000-0000-4000-8000-000000000001.jpg';
- if (select count(*) from storage.objects where bucket_id='observation-photos') <> 1 then
-   raise exception 'A case administrator deleted another member photo object';
+ -- Storage protects direct table deletion with its own trigger before
+ -- an RLS denial can be observed. Assert the effective DELETE policy instead.
+ if not exists (
+   select 1 from pg_policies
+   where schemaname='storage' and tablename='objects'
+     and policyname='observation_photo_objects_delete'
+     and qual like '%is_project_member%'
+     and qual like '%is_project_writable%'
+     and qual like '%creator_user_id%'
+ ) then
+   raise exception 'Photo object delete policy is missing author, membership, or writable-case checks';
  end if;
 
  -- Even a case administrator cannot forge an object path under another
