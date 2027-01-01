@@ -118,9 +118,11 @@ test('cloud zone deletion verification also runs when only the zone carries remo
 })
 
 
-test('identifies only never-uploaded soft-deleted local records as local-only tombstones', () => {
-  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'local' }), true)
-  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', remoteId: 'record-1', syncStatus: 'synced' }), false)
-  assert.equal(isUnpublishedLocalTombstone({ deletedAt: undefined, syncStatus: 'local' }), false)
-  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'pending' }), false)
+test('only expired never-uploaded soft-deleted local records are excluded from cloud backup checks', () => {
+  const now = Date.parse('2027-01-02T00:00:00.000Z')
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'local' }, now), true)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T23:00:00.000Z', syncStatus: 'local' }, now), false)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', remoteId: 'record-1', syncStatus: 'synced' }, now), false)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: undefined, syncStatus: 'local' }, now), false)
+  assert.equal(isUnpublishedLocalTombstone({ deletedAt: '2027-01-01T09:00:00.000Z', syncStatus: 'pending' }, now), false)
 })
