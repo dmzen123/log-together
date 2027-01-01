@@ -735,7 +735,11 @@ export async function verifyProjectCloudBackup(
   const cloudZoneIds = new Set(cloudZones.map(row => String(row.id)))
   if (zones.some(zone => !cloudZoneIds.has(zone.id))) reasons.push('部分分區尚未完整保存到雲端')
   const cloudRecordIds = new Set(cloudRecords.map(row => String(row.id)))
-  if (records.some(record => !cloudRecordIds.has(record.id))) reasons.push('部分調查紀錄尚未完整保存到雲端')
+  const missingCloudRecords = records.filter(record => !cloudRecordIds.has(record.id))
+  if (missingCloudRecords.length) {
+    const details = missingCloudRecords.slice(0, 5).map(record => `${record.species || '未命名'} [id=${record.id}; remoteId=${record.remoteId ?? '無'}; deletedAt=${record.deletedAt ?? '無'}; syncStatus=${record.syncStatus ?? '未標記'}]`).join('；')
+    reasons.push(`部分調查紀錄尚未完整保存到雲端（本機缺少雲端對應 ${missingCloudRecords.length} 筆：${details}${missingCloudRecords.length > 5 ? '；其餘略' : ''}）`)
+  }
   if (records.length) {
     const ids = [...recordIds]
     const [cloudPhotos, cloudHistory] = await Promise.all([
