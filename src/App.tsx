@@ -8,7 +8,7 @@ import { createXlsxBytes, downloadXlsx, downloadZip, type XlsxCell } from './ser
 import { parseSpeciesRows, readFirstXlsxSheet } from './services/speciesImport'
 import { hasUniqueIds } from './services/backupValidation'
 import type { AccountProfile } from './services/auth'
-import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, uploadSpeciesCatalogEntriesWithSummary, fetchProjectAttendanceGaps, verifyProjectHasNoCloudObservations } from './services/supabaseSync'
+import { createSupabaseSyncTransport, downloadSupabaseWorkspace, downloadSupabaseProject, downloadSupabaseTrack, verifyProjectCloudBackup, verifyGpsTrackCloudBackup, uploadSpeciesCatalogEntries, uploadSpeciesCatalogEntriesWithSummary, fetchProjectAttendanceGaps, verifyProjectHasNoCloudObservations, verifyZoneHasNoCloudObservations } from './services/supabaseSync'
 import { runManualSync } from './services/sync'
 import { mergeByIdPreservingLocal } from './services/merge'
 import { mergeDownloadedCaseData, mergeDownloadedProject, revokeDownloadedProjectAccess, shouldAppendDownloadedProject } from './services/projectMerge'
@@ -1755,12 +1755,34 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setData(prev => ({ ...prev, projects: prev.projects.map(p => p.id === selectedProject.id ? { ...p, zones: p.zones.map(z => z.id === zone.id ? { ...z, name } : z) } : p) }))
     setNotice('分區名稱已更新')
   }
-  function deleteZone(zone: Zone) {
+  async function deleteZone(zone: Zone) {
     if (!selectedProject) return
     if (!canManageProject(selectedProject)) { setNotice('只有案件建立者或案件管理員可以管理分區'); return }
     if (selectedProject.status === '已完成' || selectedProject.archivedAt) { setNotice('案件已完成或封存，請先重新開放後再調整分區'); return }
     // Soft-deleted records also keep their zone alive so historical references remain valid.
     if (records.some(r => r.projectId === selectedProject.id && r.zoneId === zone.id)) { setNotice('此分區曾有調查紀錄（包含已刪除紀錄），依規格不可刪除'); return }
+    try {
+      const queue = await listSyncQueue()
+      const pendingObservation = queue.find(item => {
+        if (item.entityType !== 'observation' || item.status === 'synced') return false
+        const payload = item.payload && typeof item.payload === 'object' ? item.payload as Partial<SurveyRecord> : {}
+        return payload.zoneId === zone.id
+      })
+      if (pendingObservation) {
+        setNotice('此分區仍有調查紀錄待同步或待處理；請先完成同步，避免刪除分區時遺失紀錄。')
+        return
+      }
+      if (selectedProject.remoteId || selectedProject.syncStatus === 'synced') {
+        if (offline || !profile) {
+          setNotice('此分區已有雲端資料，請連線登入後確認雲端沒有任何調查紀錄，再刪除分區。')
+          return
+        }
+        await verifyZoneHasNoCloudObservations(zone.remoteId ?? zone.id)
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '目前無法確認分區的雲端資料，為保護資料已取消刪除。')
+      return
+    }
     if (!window.confirm(`確定刪除分區「${zone.name}」？`)) return
     setData(prev => ({ ...prev, projects: prev.projects.map(p => p.id === selectedProject.id ? { ...p, zones: p.zones.filter(z => z.id !== zone.id).map((z, i) => ({ ...z, sortOrder: i })) } : p) }))
     if (selectedZoneId === zone.id) setSelectedZoneId('')
