@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseSpeciesRows, validateXlsxFileSize, validateXlsxArchive } from '../src/services/speciesImport.ts'
+import { parseSpeciesRows, validateXlsxFileSize, validateXlsxArchive, requiresUnknownSpeciesConfirmation } from '../src/services/speciesImport.ts'
 
 test('parses Chinese taxonomy headings and trims imported values', () => {
   const rows = parseSpeciesRows([
@@ -123,4 +123,15 @@ test('rejects ZIP entries with excessive declared expanded size', async () => {
     () => validateXlsxArchive(makeStoredZip('huge.xml', '', 20 * 1024 * 1024 + 1)),
     /單一過大的檔案項目/,
   )
+})
+
+test('empty catalog permits manual species entry without confirmation', () => {
+  assert.equal(requiresUnknownSpeciesConfirmation(0, false, false), false)
+  assert.equal(requiresUnknownSpeciesConfirmation(0, false, true), false)
+})
+
+test('loaded catalog still requires confirmation for an unknown unrecorded species', () => {
+  assert.equal(requiresUnknownSpeciesConfirmation(12000, false, false), true)
+  assert.equal(requiresUnknownSpeciesConfirmation(12000, true, false), false)
+  assert.equal(requiresUnknownSpeciesConfirmation(12000, false, true), false)
 })
