@@ -1824,7 +1824,15 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
   for (const [key, entity] of current) {
     const old = previous.get(key)
-    if (old && JSON.stringify(old.value) === JSON.stringify(entity.value) && old.deleted === entity.deleted) continue
+    // Loading an older local observation may fill in account identity metadata.
+    // That migration must not be treated as a user edit to the survey record.
+    const comparableOld = entity.type === 'observation' && old?.value && typeof old.value === 'object'
+      ? (() => { const value = { ...(old.value as Record<string, unknown>) }; delete value.authorUserId; delete value.authorNicknameSnapshot; return value })()
+      : old?.value
+    const comparableCurrent = entity.type === 'observation' && entity.value && typeof entity.value === 'object'
+      ? (() => { const value = { ...(entity.value as Record<string, unknown>) }; delete value.authorUserId; delete value.authorNicknameSnapshot; return value })()
+      : entity.value
+    if (old && JSON.stringify(comparableOld) === JSON.stringify(comparableCurrent) && old.deleted === entity.deleted) continue
     changes.push({
       entityType: entity.type, entityId: entity.id,
       operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
