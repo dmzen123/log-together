@@ -37,6 +37,7 @@ test('purges expired observations with their photos and edit history, preserving
 })
 
 test('does not mutate data when nothing has expired', () => {
-  const result = purgeExpiredDeletedRecords({ ...base, records: base.records.slice(0, 2) }, now)
-  assert.equal(result, undefined)
+  const input = { ...base, records: base.records.slice(0, 2) }
+  const result = purgeExpiredDeletedRecords(input, now)
+  assert.equal(result, input)
 })
