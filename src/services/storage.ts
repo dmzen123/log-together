@@ -4,6 +4,7 @@ import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSI
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
 import { getCascadeDeletedZoneIds, hasAlreadySyncedDelete, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
 import { createSecureId } from './secureId'
+import { isDeletedRecordExpired } from './deletedRecordRetention'
 import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
 export type ProjectStatus = '進行中' | '已完成'
@@ -208,7 +209,6 @@ const GPS_TRACK_SEQUENCE_ID_INDEX = 'track_sequence_id'
 const GPS_TRACK_TIME_INDEX = 'track_time_sequence'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
-const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
 let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
 let nativeDatabaseReady: Promise<void> | null = null
 // Serialize whole-workspace writes so frequent GPS callbacks cannot overlap SQLite transactions.
@@ -289,12 +289,8 @@ function normalizeAppData(value: unknown): AppData {
   if (!value || typeof value !== 'object') return createEmptyAppData()
   const parsed = value as Partial<AppData>
   if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.records)) return createEmptyAppData()
-  const cutoff = Date.now() - DELETED_RETENTION_MS
-  const records = parsed.records.filter(record => {
-    if (!record.deletedAt) return true
-    const deletedTime = new Date(record.deletedAt).getTime()
-    return Number.isFinite(deletedTime) && deletedTime >= cutoff
-  })
+  const records = parsed.records.filter(record => !isDeletedRecordExpired(record.deletedAt))
+  const retainedRecordIds = new Set(records.map(record => record.id))
   return {
     version: 3,
     projects: parsed.projects
@@ -320,7 +316,7 @@ function normalizeAppData(value: unknown): AppData {
       }),
     records: records.map(record => ({ ...record, altitudeRange: typeof record.altitudeRange === 'string' ? record.altitudeRange : '', syncStatus: record.syncStatus ?? 'local' })),
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
-    recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
+    recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory.filter(item => retainedRecordIds.has(item.recordId)) : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
     gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local', localPointsReleased: track.localPointsReleased ?? false })) : [],
     gpsTrackPoints: Array.isArray(parsed.gpsTrackPoints) ? parsed.gpsTrackPoints : [],
