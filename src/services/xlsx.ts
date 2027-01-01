@@ -46,7 +46,7 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xFFFFFFFF) >>> 0
 }
 
-function zipStored(files: { name: string; content: string }[]): Uint8Array {
+function zipStored(files: { name: string; content: string | Uint8Array }[]): Uint8Array {
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
   let offset = 0
@@ -56,7 +56,7 @@ function zipStored(files: { name: string; content: string }[]): Uint8Array {
 
   for (const file of files) {
     const name = encoder.encode(file.name)
-    const data = encoder.encode(file.content)
+    const data = typeof file.content === 'string' ? encoder.encode(file.content) : file.content
     const crc = crc32(data)
     const local = new Uint8Array(30 + name.length + data.length)
     const lv = new DataView(local.buffer)
@@ -96,9 +96,9 @@ function zipStored(files: { name: string; content: string }[]): Uint8Array {
   return result
 }
 
-export function downloadXlsx(sheets: XlsxSheet[], filename: string): void {
+export function createXlsxBytes(sheets: XlsxSheet[]): Uint8Array {
   const safeSheets = sheets.slice(0, 20).map((sheet, index) => ({
-    name: (sheet.name || `工作表${index + 1}`).replace(/[\\/*?:\[\]]/g, '_').slice(0, 31) || `工作表${index + 1}`,
+    name: (sheet.name || `工作表${index + 1}`).replace(/[\\\\/*?:\\[\\]]/g, '_').slice(0, 31) || `工作表${index + 1}`,
     rows: sheet.rows.slice(0, 1_048_576),
   }))
   if (!safeSheets.length) throw new Error('沒有可匯出的工作表')
@@ -110,12 +110,31 @@ export function downloadXlsx(sheets: XlsxSheet[], filename: string): void {
     { name: 'xl/_rels/workbook.xml.rels', content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${safeSheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>` },
     ...safeSheets.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, content: sheetXml(sheet.rows) })),
   ]
-  const bytes = zipStored(files)
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  return zipStored(files)
+}
+
+function downloadBytes(bytes: Uint8Array, filename: string, mimeType: string): void {
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`
+  link.download = filename
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function downloadXlsx(sheets: XlsxSheet[], filename: string): void {
+  const bytes = createXlsxBytes(sheets)
+  downloadBytes(bytes, filename.toLowerCase().endsWith('.xlsx') ? filename : `${filename}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export function downloadZip(files: { path: string; data: Uint8Array }[], filename: string): void {
+  if (!files.length) throw new Error('沒有可建立的 ZIP 檔案')
+  const safeFiles = files.map(file => ({
+    name: file.path.replace(/\\\\/g, '/').replace(/^\\/+/, '').split('/').filter(part => part && part !== '.' && part !== '..').join('/'),
+    content: file.data,
+  })).filter(file => file.name)
+  if (!safeFiles.length) throw new Error('沒有有效的 ZIP 檔案路徑')
+  const bytes = zipStored(safeFiles)
+  downloadBytes(bytes, filename.toLowerCase().endsWith('.zip') ? filename : `${filename}.zip`, 'application/zip')
 }
