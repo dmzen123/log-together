@@ -6,9 +6,10 @@ export type SyncQueueEntityOperation = {
 }
 
 /**
- * A successful delete is terminal for the same local entity ID. Soft-deleted
- * records remain in the local snapshot, so later unrelated saves can surface
- * the same delete in a fresh diff. Do not enqueue that delete a second time.
+ * A terminal delete (cloud-confirmed or revoked by case permissions) is final
+ * for the same local entity ID. Soft-deleted records remain in local snapshots,
+ * so unrelated saves can rediscover the tombstone. Never recreate a queue item
+ * after the delete was accepted or explicitly abandoned because access ended.
  */
 export function hasAlreadySyncedDelete(
   existing: readonly SyncQueueEntityOperation[],
@@ -18,7 +19,7 @@ export function hasAlreadySyncedDelete(
     item.entityType === change.entityType &&
     item.entityId === change.entityId &&
     item.operation === 'delete' &&
-    item.status === 'synced',
+    (item.status === 'synced' || item.status === 'revoked'),
   )
 }
 
