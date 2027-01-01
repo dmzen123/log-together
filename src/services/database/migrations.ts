@@ -47,7 +47,7 @@ export async function applyLocalDatabaseSchema(
     if (database.query) {
       const queueSchema = await database.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue'")
       const queueDefinition = String(queueSchema.values?.[0]?.sql ?? '')
-      if (queueDefinition && !queueDefinition.includes("'conflict'")) {
+      if (queueDefinition && (!queueDefinition.includes("'conflict'") || !queueDefinition.includes("'revoked'"))) {
         await database.execute('DROP INDEX IF EXISTS idx_sync_queue_status_date')
         await database.execute('DROP INDEX IF EXISTS idx_sync_queue_retry')
         await database.execute('ALTER TABLE sync_queue RENAME TO sync_queue_legacy')
@@ -60,7 +60,7 @@ export async function applyLocalDatabaseSchema(
           base_payload_json TEXT,
           idempotency_key TEXT NOT NULL UNIQUE,
           status TEXT NOT NULL DEFAULT 'pending'
-            CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
+            CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict', 'revoked')),
           attempt_count INTEGER NOT NULL DEFAULT 0,
           last_error TEXT,
           last_attempt_at TEXT,
