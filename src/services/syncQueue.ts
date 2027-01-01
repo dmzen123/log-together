@@ -10,6 +10,15 @@ export type SyncQueueEntityOperation = {
  * records remain in the local snapshot, so later unrelated saves can surface
  * the same delete in a fresh diff. Do not enqueue that delete a second time.
  */
+export function hasPreviouslyAppliedDelete(
+  idempotencyKeys: readonly string[],
+  entityType: string,
+  entityId: string,
+): boolean {
+  const prefix = entityType + ':' + entityId + ':delete:'
+  return idempotencyKeys.some(key => key.startsWith(prefix))
+}
+
 export function hasAlreadySyncedDelete(
   existing: readonly SyncQueueEntityOperation[],
   change: { entityType: string; entityId: string; operation: string },
