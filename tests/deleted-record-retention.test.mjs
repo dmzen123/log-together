@@ -24,7 +24,7 @@ const base = {
   attendanceEvents: [], gpsTracks: [], gpsTrackPoints: [], speciesCatalog: [], habitats: [], behaviors: [],
 }
 
-test('retains deleted observations until the full 24-hour window has elapsed', () => {
+test('retains deleted observations until the full 8-hour window has elapsed', () => {
   assert.equal(isDeletedRecordExpired(base.records[1].deletedAt, now), false)
   assert.equal(isDeletedRecordExpired(base.records[2].deletedAt, now), true)
 })
