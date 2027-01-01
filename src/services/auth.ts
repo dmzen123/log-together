@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { createSecureId } from './secureId'
 import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, restoreActiveAccountWorkspace, saveAuthSessionCache, setActiveAccountWorkspace } from './storage'
 
-export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
+export type AccountRole = 'member' | 'administrative_admin' | 'system_admin'
 export type AccountProfile = {
   userId: string
   accountName: string
