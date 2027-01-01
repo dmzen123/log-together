@@ -470,7 +470,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     downloadRunningRef.current = true
     setSyncDownloadRunning(true)
     try {
-      await saveAppData(data, { preserveGpsPoints: true })
+      // Read committed storage; never persist a potentially stale click-time UI snapshot.
+      await waitForGpsStorageIdle()
       const remote = await downloadSupabaseProject(project.remoteId ?? project.id)
       // The cloud request can take time. Re-read the committed workspace and
       // queue before merging so edits made in another case during the download
@@ -493,18 +494,21 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const releaseProjectLocalData = async (project: Project) => {
     if (!profile || offline) { setNotice('釋放本機空間前必須連線確認雲端備份'); return }
     if (downloadRunningRef.current || syncRunningRef.current || storageBusyProjectId) return
-    const recordIds = new Set(data.records.filter(record => record.projectId === project.id).map(record => record.id))
-    const localPhotos = data.photos.filter(photo => recordIds.has(photo.observationId))
-    const localHistory = data.recordHistory.filter(item => recordIds.has(item.recordId))
-    if (!recordIds.size && !localPhotos.length && !localHistory.length) { setNotice('此案件目前沒有可釋放的本機歷史資料'); return }
     setStorageBusyProjectId(project.id)
     downloadRunningRef.current = true
     setSyncDownloadRunning(true)
     try {
       await waitForGpsStorageIdle()
-      await saveAppData(data, { preserveGpsPoints: true })
+      const initialData = await loadAppData()
+      const initialProject = initialData.projects.find(item => item.id === project.id)
+      if (!initialProject) throw new Error('找不到最新的本機案件資料，為保護資料已停止釋放')
+      const initialCounts = countProjectLocalData(initialData, project.id)
+      if (!initialCounts.records && !initialCounts.photos && !initialCounts.history) {
+        setNotice('此案件目前沒有可釋放的本機歷史資料')
+        return
+      }
       const latestQueue = await listSyncQueue()
-      const verification = await verifyProjectCloudBackup(project, data, latestQueue)
+      const verification = await verifyProjectCloudBackup(initialProject, initialData, latestQueue)
       if (!verification.safe) {
         setNotice('目前不能釋放本機資料：' + verification.reasons.join('；'))
         return
