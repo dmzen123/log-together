@@ -1608,7 +1608,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         setNotice('此案件仍有調查紀錄待同步或待處理；請先完成該筆同步，避免刪除案件時遺失紀錄。')
         return
       }
-      if (project.remoteId) {
+      if (project.remoteId || project.syncStatus === 'synced') {
         if (offline || !profile) {
           setNotice('此案件已有雲端資料，請連線登入後確認雲端沒有任何調查紀錄，再刪除案件。')
           return
