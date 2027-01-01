@@ -63,6 +63,14 @@ async function isPurgedObservation(observationId: string): Promise<boolean> {
   })
   return await response.json() === true
 }
+
+async function isProjectMember(projectId: string): Promise<boolean> {
+  const response = await api('/rest/v1/rpc/is_project_member', {
+    method: 'POST',
+    body: JSON.stringify({ p_project_id: projectId }),
+  })
+  return await response.json() === true
+}
 async function currentAuthenticatedUserId(): Promise<string> {
   const response = await api('/auth/v1/user')
   const user = await response.json() as { id?: unknown }
@@ -341,7 +349,16 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
             if (!hasRemoteMutationConfirmation(updated)) throw new Error('雲端未確認調查紀錄刪除；這筆資料仍保留待同步，不會誤標為完成。')
           } else if (!existing.length) {
             // An already-purged row is an accepted terminal delete; never recreate it.
-            if (!await isPurgedObservation(item.entityId)) throw new Error('雲端找不到此紀錄且沒有永久刪除標記；為避免誤刪，保留待同步。')
+            if (!await isPurgedObservation(item.entityId)) {
+              // RLS also hides an existing row from a user who was removed from
+              // the case. Distinguish that from a genuinely missing row in a
+              // case the user can still access; never weaken record-level RLS.
+              const projectId = String(p.projectId ?? originalPayload.projectId ?? '')
+              if (projectId && !await isProjectMember(projectId)) {
+                throw new Error('雲端資料已不存在或目前帳號已失去存取權')
+              }
+              throw new Error('雲端找不到此紀錄且沒有永久刪除標記；為避免誤刪，保留待同步。')
+            }
           }
         } else if (item.entityType === 'gps_track') {
           const response = await api('/rest/v1/gps_tracks?id=eq.' + encodeURIComponent(item.entityId) + '&select=id,status,deleted_at', {
