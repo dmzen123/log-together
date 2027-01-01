@@ -1612,7 +1612,7 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   return true
 }
 
-async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
+async function appendNativeGpsChanges(snapshot: AppData, persistQueue = true): Promise<void> {
   const previous = lastPersistedNativeSnapshot
   if (!previous) throw new Error('GPS append baseline is unavailable')
 
@@ -1650,7 +1650,7 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
       )
     }
     // GPS track metadata is syncable; enqueue its change before committing points/track rows.
-    await persistSyncChanges(previous, snapshot, true)
+    if (persistQueue) await persistSyncChanges(previous, snapshot, true)
     await nativeExecute('COMMIT')
   } catch (error) {
     try {
@@ -2205,7 +2205,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       // GPS callbacks append to one shared array. Capture the commit boundary
       // before awaiting SQLite so points received during the transaction remain pending.
       const committedPointCount = data.gpsTrackPoints.length
-      await appendNativeGpsChanges(data)
+      await appendNativeGpsChanges(data, !options.skipSyncQueue)
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
       lastPersistedNativeSnapshot = {
