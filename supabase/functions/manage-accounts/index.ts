@@ -117,6 +117,10 @@ Deno.serve(async (request) => {
     const { data: targetProfile } = await admin.from("user_profiles")
       .select("role, approval_status").eq("user_id", userId).maybeSingle();
     if (!targetProfile) return json({ error: "找不到這個帳號" }, 404);
+    // A system administrator account is protected: another system administrator may only reset its password.
+    if (targetProfile.role === "system_admin") {
+      return json({ error: "系統管理員帳號受保護；僅可重設其密碼，不可調整角色、停用或修改其他帳號設定" }, 403);
+    }
     if (userId === authData.user.id && (
       patch.approval_status === "disabled" || (patch.role && patch.role !== "system_admin")
     )) {
@@ -144,6 +148,9 @@ Deno.serve(async (request) => {
   if (action === "reset-mobile-session") {
     const userId = typeof input.userId === "string" ? input.userId : "";
     if (!userId) return json({ error: "Account ID is required" }, 400);
+    const { data: targetProfile } = await admin.from("user_profiles").select("role").eq("user_id", userId).maybeSingle();
+    if (!targetProfile) return json({ error: "找不到這個帳號" }, 404);
+    if (targetProfile.role === "system_admin") return json({ error: "系統管理員帳號僅可重設密碼，不可解除其手機登入設定" }, 403);
     const { error } = await admin.from("user_mobile_sessions").delete().eq("user_id", userId);
     if (error) return json({ error: error.message }, 400);
     return json({ success: true });
