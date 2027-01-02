@@ -41,6 +41,8 @@ export type ObservationPhoto = {
 }
 export type SurveyRecord = {
   id: string
+  deviceId?: string
+  deviceSequenceNo?: number
   projectId: string
   zoneId: string
   authorUserId?: string
@@ -66,6 +68,8 @@ export type SurveyRecord = {
 }
 export type AttendanceEvent = {
   id: string
+  deviceId?: string
+  deviceSequenceNo?: number
   eventType: 'clock_in' | 'clock_out'
   recordedAt: string
   latitude: number | null
