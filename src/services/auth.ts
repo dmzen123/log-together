@@ -270,3 +270,31 @@ export async function getSyncAccessToken(): Promise<string> {
   if (!cached) throw new Error('登入狀態已失效，請重新登入後同步')
   return cached.session.access_token
 }
+
+
+export type GodModeAccount = {
+  user_id: string
+  account_name: string
+  nickname: string
+  role: AccountRole
+  approval_status: 'approved' | 'pending' | 'disabled'
+  created_at: string
+  updated_at: string
+}
+async function godModeRequest<T = unknown>(body: Record<string, unknown>, godToken?: string): Promise<T> {
+  const cached = await readCache()
+  const headers: Record<string, string> = {}
+  if (cached?.session.access_token) headers.Authorization = `Bearer ${cached.session.access_token}`
+  if (godToken) headers['x-god-mode-token'] = godToken
+  const response = await request('/functions/v1/god-mode', { method: 'POST', headers, body: JSON.stringify(body) })
+  return responseJson<T>(response)
+}
+export async function initializeGodMode(): Promise<{credential:string}> {
+  return godModeRequest<{success:boolean;credential:string}>({action:'initialize'})
+}
+export async function verifyGodMode(credential:string): Promise<{token:string;expiresInSeconds:number}> {
+  return godModeRequest<{success:boolean;token:string;expiresInSeconds:number}>({action:'verify',credential})
+}
+export async function godModeAction<T = unknown>(token:string, action:string, values:Record<string,unknown> = {}):Promise<T> {
+  return godModeRequest<T>({action,...values},token)
+}
