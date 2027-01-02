@@ -1845,7 +1845,7 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
     if (old && sameValue && old.deleted === entity.deleted) continue
     changes.push({
       entityType: entity.type, entityId: entity.id,
-      operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
+      operation: entity.deleted ? (entity.type === 'observation' && !old ? 'create' : 'delete') : old ? 'update' : 'create',
       payload: entity.value,
       basePayload: old?.value,
       lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
