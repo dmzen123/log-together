@@ -568,6 +568,7 @@ export type AdminActivitySequenceItem = {
   recorded_at: string
   device_id: string | null
   device_sequence_no: number | null
+  deleted_at: string | null
 }
 
 /** Cross-account sequence audit is restricted by the database to platform administrators. */
