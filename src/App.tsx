@@ -505,6 +505,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         return !local || local.updatedAt !== track.updatedAt || local.deletedAt !== track.deletedAt
       }) || remote.attendanceEvents.some(event => !data.attendanceEvents.some(local => local.id === event.id))
         || remote.photos.length > 0
+        || remote.gpsPointCount > 0
         || remote.recordHistory.some(item => !data.recordHistory.some(local => local.id === item.id))
         || remote.speciesCatalog.some(entry => !data.speciesCatalog.some(local => local.id === entry.id && local.updatedAt === entry.updatedAt))
         || remote.purgedObservationIds.some(id => data.records.some(record => record.id === id))
