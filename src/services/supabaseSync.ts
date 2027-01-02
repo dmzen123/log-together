@@ -548,6 +548,7 @@ export type ProjectAttendanceGap = {
   end_date: string
   member_user_id: string
   member_nickname: string
+  reminder_count: number
 }
 
 /** Returns only missing-attendance warnings for cases the current account manages. */
