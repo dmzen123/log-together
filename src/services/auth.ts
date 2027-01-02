@@ -1,8 +1,8 @@
 import { Capacitor } from '@capacitor/core'
 import { createSecureId } from './secureId'
-import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, saveAuthSessionCache } from './storage'
+import { bindAuthDeviceOwner, loadAuthDeviceOwner, loadAuthSessionCache, restoreActiveAccountWorkspace, saveAuthSessionCache, setActiveAccountWorkspace } from './storage'
 
-export type AccountRole = 'member' | 'regional_admin' | 'system_admin'
+export type AccountRole = 'member' | 'administrative_admin' | 'system_admin'
 export type AccountProfile = {
   userId: string
   accountName: string
@@ -90,13 +90,14 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   let phoneClaimed = false
   try {
     const profile = await loadProfile(session.user.id, session.access_token)
+    await setActiveAccountWorkspace(profile.userId)
     const owner = await loadAuthDeviceOwner()
     if (owner && owner.userId !== profile.userId) {
       throw new Error(`這台裝置的本機資料已綁定帳號「${owner.accountName}」，請使用原帳號或另一台裝置登入。`)
     }
     await claimPhone(session.access_token)
     phoneClaimed = isMobileDevice
-    await bindAuthDeviceOwner(profile.userId, profile.accountName)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName, profile.nickname)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return profile
   } catch (error) {
@@ -106,8 +107,10 @@ export async function signIn(accountName: string, password: string): Promise<Acc
   }
 }
 export async function restoreSession(): Promise<{ profile: AccountProfile; offline: boolean } | null> {
+  await restoreActiveAccountWorkspace()
   const cached = await readCache()
   if (!cached) return null
+  await setActiveAccountWorkspace(cached.profile.userId)
   try {
     const owner = await loadAuthDeviceOwner()
     if (owner && owner.userId !== cached.profile.userId) throw new Error('本機資料帳號綁定不一致，為保護資料已停止登入')
@@ -124,7 +127,7 @@ export async function restoreSession(): Promise<{ profile: AccountProfile; offli
     const user = await responseJson<{ id: string }>(userResponse)
     const profile = await loadProfile(user.id, session.access_token)
     await claimPhone(session.access_token)
-    await bindAuthDeviceOwner(profile.userId, profile.accountName)
+    await bindAuthDeviceOwner(profile.userId, profile.accountName, profile.nickname)
     await writeCache({ session, profile, savedAt: new Date().toISOString() })
     return { profile, offline: false }
   } catch (error) {
@@ -266,4 +269,36 @@ export async function getSyncAccessToken(): Promise<string> {
   const cached = await readCache()
   if (!cached) throw new Error('登入狀態已失效，請重新登入後同步')
   return cached.session.access_token
+}
+
+
+export type GodModeAccount = {
+  user_id: string
+  account_name: string
+  nickname: string
+  role: AccountRole
+  approval_status: 'approved' | 'pending' | 'disabled'
+  created_at: string
+  updated_at: string
+}
+async function godModeRequest<T = unknown>(body: Record<string, unknown>, godToken?: string): Promise<T> {
+  const cached = await readCache()
+  const headers: Record<string, string> = {}
+  if (cached?.session.access_token) headers.Authorization = `Bearer ${cached.session.access_token}`
+  if (godToken) headers['x-god-mode-token'] = godToken
+  const response = await request('/functions/v1/god-mode', { method: 'POST', headers, body: JSON.stringify(body) })
+  return responseJson<T>(response)
+}
+export async function initializeGodMode(): Promise<{credential:string}> {
+  return godModeRequest<{success:boolean;credential:string}>({action:'initialize'})
+}
+export async function verifyGodMode(credential:string): Promise<{token:string;expiresInSeconds:number}> {
+  return godModeRequest<{success:boolean;token:string;expiresInSeconds:number}>({action:'verify',credential})
+}
+export async function godModeAction<T = unknown>(token:string, action:string, values:Record<string,unknown> = {}):Promise<T> {
+  return godModeRequest<T>({action,...values},token)
+}
+
+export async function getGodModeStatus(): Promise<{initialized:boolean}> {
+  return godModeRequest<{initialized:boolean}>({action:'status'})
 }

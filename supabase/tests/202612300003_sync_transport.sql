@@ -3,17 +3,20 @@ begin;
 insert into auth.users(id,email) values
  ('11000000-0000-4000-8000-000000000001','sync-owner@test.invalid'),
  ('11000000-0000-4000-8000-000000000002','sync-member@test.invalid'),
- ('11000000-0000-4000-8000-000000000003','sync-outsider@test.invalid');
+ ('11000000-0000-4000-8000-000000000003','sync-outsider@test.invalid'),
+ ('11000000-0000-4000-8000-000000000004','sync-admin@test.invalid');
 insert into public.user_profiles(user_id,account_name,nickname,role,approval_status) values
  ('11000000-0000-4000-8000-000000000001','syncowner','Sync Owner','member','approved'),
  ('11000000-0000-4000-8000-000000000002','syncmember','Sync Member','member','approved'),
- ('11000000-0000-4000-8000-000000000003','syncoutsider','Sync Outsider','member','approved');
+ ('11000000-0000-4000-8000-000000000003','syncoutsider','Sync Outsider','member','approved'),
+ ('11000000-0000-4000-8000-000000000004','syncadmin','Sync Admin','member','approved');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
 insert into public.projects(id,name,start_date,end_date,creator_user_id)
 values ('21000000-0000-4000-8000-000000000001','Sync test case','2026-12-30','2026-12-30','11000000-0000-4000-8000-000000000001');
 select public.add_project_member('21000000-0000-4000-8000-000000000001','syncmember','member');
+select public.add_project_member('21000000-0000-4000-8000-000000000001','syncadmin','admin');
 insert into public.zones(id,project_id,name)
 values ('31000000-0000-4000-8000-000000000001','21000000-0000-4000-8000-000000000001','Sync zone');
 -- Attendance is private to the account, even inside a shared case.
@@ -53,11 +56,38 @@ values ('sync-test-key','11000000-0000-4000-8000-000000000002','gps_track','5100
 insert into public.sync_entity_snapshots(owner_user_id,entity_type,entity_id,payload_json)
 values ('11000000-0000-4000-8000-000000000002','gps_track','51000000-0000-4000-8000-000000000001','{"name":"Field walk"}');
 
+-- A case administrator may read shared observations but cannot edit/delete another member's record.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000004',true);
+do $sync_test$ begin
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case administrator cannot read shared observation';
+ end if;
+ update public.observations set notes='forged by case admin'
+ where id='41000000-0000-4000-8000-000000000001';
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='') then
+   raise exception 'Case administrator edited another member observation';
+ end if;
+ delete from public.observations where id='41000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case administrator deleted another member observation';
+ end if;
+end $sync_test$;
+
 -- Case owner can read the member's photo and its private Storage object,
 -- but cannot read the member's personal attendance or sync bookkeeping.
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
 do $sync_test$ begin
+ update public.observations set notes='forged by case owner'
+ where id='41000000-0000-4000-8000-000000000001';
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='') then
+   raise exception 'Case owner edited another member observation';
+ end if;
+ delete from public.observations where id='41000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observations where id='41000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'Case owner deleted another member observation';
+ end if;
  if (select count(*) from public.observation_photos) <> 1 then raise exception 'Case member photo metadata not shared'; end if;
  if (select count(*) from storage.objects where bucket_id='observation-photos') <> 1 then raise exception 'Case member photo object not shared'; end if;
  if (select count(*) from public.gps_tracks) <> 0 then raise exception 'GPS track leaked to another account'; end if;
@@ -67,6 +97,48 @@ do $sync_test$ begin
  end if;
  if (select count(*) from public.sync_idempotency) <> 0 then raise exception 'Another account can read sync idempotency rows'; end if;
  if (select count(*) from public.sync_entity_snapshots) <> 0 then raise exception 'Another account can read sync snapshots'; end if;
+
+ -- A case administrator is not the photo owner: shared read access must not
+ -- silently grant deletion rights over another member's original photo.
+ delete from public.observation_photos
+ where id='81000000-0000-4000-8000-000000000001';
+ if (select count(*) from public.observation_photos
+     where id='81000000-0000-4000-8000-000000000001') <> 1 then
+   raise exception 'A case administrator deleted another member photo metadata';
+ end if;
+ -- Storage protects direct table deletion with its own trigger before
+ -- an RLS denial can be observed. Assert the effective DELETE policy instead.
+ if not exists (
+   select 1 from pg_policies
+   where schemaname='storage' and tablename='objects'
+     and policyname='observation_photo_objects_delete'
+     and qual like '%is_project_member%'
+     and qual like '%is_project_writable%'
+     and qual like '%creator_user_id%'
+ ) then
+   raise exception 'Photo object delete policy is missing author, membership, or writable-case checks';
+ end if;
+
+ -- Even a case administrator cannot forge an object path under another
+ -- account's user-id prefix.
+ begin
+   insert into storage.objects(id,bucket_id,name)
+   values ('91000000-0000-4000-8000-000000000002','observation-photos',
+     '11000000-0000-4000-8000-000000000001/41000000-0000-4000-8000-000000000001/forged.jpg');
+   raise exception 'A case administrator forged a photo object owner path';
+ exception when insufficient_privilege then null;
+ end;
+end $sync_test$;
+
+-- The author can still edit their own observation.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+update public.observations set notes='edited by author'
+where id='41000000-0000-4000-8000-000000000001';
+do $sync_test$ begin
+ if not exists (select 1 from public.observations where id='41000000-0000-4000-8000-000000000001' and notes='edited by author') then
+   raise exception 'Observation author cannot edit their own record';
+ end if;
 end $sync_test$;
 
 -- Outsiders cannot see case observations or private photo objects.

@@ -204,3 +204,55 @@
 .account-row-actions button{color:#9a5948;border-color:#eadbd5}
 .account-list>p{font-size:11px;color:#899487;text-align:center;padding:14px}
 @media(max-width:520px){.account-overlay{align-items:flex-end;padding:8px}.account-dialog{max-height:92vh;padding:16px;border-radius:15px}.account-fields{grid-template-columns:1fr}.account-dialog>header h2{font-size:18px}}
+
+
+/* Project downloads stay at the lower-left; primary case actions remain on the right. */
+.project-download-actions{display:flex;align-items:center;justify-content:flex-start;gap:7px;flex-wrap:wrap;margin-top:13px}
+.project-download-actions button{padding:7px 10px;font-size:10px}
+@media(max-width:650px){.project-download-actions{width:100%;margin-top:10px}.project-download-actions button{flex:0 0 auto}.project-row .row-actions{width:100%}.page-heading-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.page-heading-actions button{white-space:nowrap}}
+
+
+/* Day / night appearance */
+.theme-toggle{border:1px solid #dce5d8;background:#f5f8f1;color:#45694b;border-radius:20px;padding:6px 11px;font-size:10px;font-weight:700;white-space:nowrap}
+.theme-toggle:hover{filter:brightness(.97)}
+.app-shell[data-theme="night"]{background:#111b18;color:#e2e9e2;color-scheme:dark}
+.app-shell[data-theme="night"] .sidebar,.app-shell[data-theme="night"] .topbar{background:#182520;border-color:#2c3b33}
+.app-shell[data-theme="night"] .brand strong,.app-shell[data-theme="night"] .breadcrumb,.app-shell[data-theme="night"] .page-heading h1,.app-shell[data-theme="night"] .welcome-panel h1,.app-shell[data-theme="night"] .section-heading h2,.app-shell[data-theme="night"] .checkin-panel h2,.app-shell[data-theme="night"] .form-panel h3,.app-shell[data-theme="night"] .empty-panel h3,.app-shell[data-theme="night"] .sync-panel h2{color:#dce9dc}
+.app-shell[data-theme="night"] .brand small,.app-shell[data-theme="night"] .side-caption,.app-shell[data-theme="night"] .today-label,.app-shell[data-theme="night"] .page-heading p,.app-shell[data-theme="night"] .section-heading p,.app-shell[data-theme="night"] .checkin-panel p,.app-shell[data-theme="night"] .helper-text,.app-shell[data-theme="night"] .project-info>p,.app-shell[data-theme="night"] .record-info small,.app-shell[data-theme="night"] .profile small{color:#9aaa9d}
+.app-shell[data-theme="night"] .welcome-panel{background:linear-gradient(110deg,#24392e,#1b2b25);border-color:#344a3b}
+.app-shell[data-theme="night"] .welcome-panel p{color:#afbdaf}
+.app-shell[data-theme="night"] .welcome-art{background:#30483a;color:#b7d0ad}
+.app-shell[data-theme="night"] .checkin-panel,.app-shell[data-theme="night"] .stat-card,.app-shell[data-theme="night"] .project-card,.app-shell[data-theme="night"] .project-row,.app-shell[data-theme="night"] .form-panel,.app-shell[data-theme="night"] .record-list,.app-shell[data-theme="night"] .empty-panel,.app-shell[data-theme="night"] .sync-panel,.app-shell[data-theme="night"] .admin-card,.app-shell[data-theme="night"] .track-control-panel,.app-shell[data-theme="night"] .track-detail-panel,.app-shell[data-theme="night"] .track-row,.app-shell[data-theme="night"] .admin-stats-panel{background:#1a2923;border-color:#34463b;color:#dce7dc}
+.app-shell[data-theme="night"] .project-card h3,.app-shell[data-theme="night"] .project-title-line h3,.app-shell[data-theme="night"] .record-info strong,.app-shell[data-theme="night"] .stat-card strong,.app-shell[data-theme="night"] .admin-card,.app-shell[data-theme="night"] .admin-card strong{color:#d9e8d8}
+.app-shell[data-theme="night"] .project-card-bottom,.app-shell[data-theme="night"] .record-row,.app-shell[data-theme="night"] .sidebar-bottom{border-color:#304138}
+.app-shell[data-theme="night"] .nav-item{color:#aab9ab}
+.app-shell[data-theme="night"] .nav-item:hover,.app-shell[data-theme="night"] .nav-item.active{background:#2a4032;color:#d7ead5}
+.app-shell[data-theme="night"] .brand-mark,.app-shell[data-theme="night"] .avatar,.app-shell[data-theme="night"] .project-symbol,.app-shell[data-theme="night"] .species-dot{background:#304638;color:#c0d8b9}
+.app-shell[data-theme="night"] .primary-button{background:#527c59;border-color:#638b68;color:#fff}
+.app-shell[data-theme="night"] .secondary-button,.app-shell[data-theme="night"] .outline-button,.app-shell[data-theme="night"] .theme-toggle,.app-shell[data-theme="night"] .top-account-button{background:#26382e;border-color:#405747;color:#c9dfc8}
+.app-shell[data-theme="night"] .form-panel input,.app-shell[data-theme="night"] .form-panel select,.app-shell[data-theme="night"] .form-panel textarea,.app-shell[data-theme="night"] input,.app-shell[data-theme="night"] select,.app-shell[data-theme="night"] textarea{background:#14211b;border-color:#405347;color:#e1ebe1}
+.app-shell[data-theme="night"] .location-bar,.app-shell[data-theme="night"] .gps-entry-row,.app-shell[data-theme="night"] .track-route-preview{background:#22342a;border-color:#3a5140}
+.app-shell[data-theme="night"] .location-bar strong,.app-shell[data-theme="night"] .gps-entry-row strong{color:#cce0c9}
+.app-shell[data-theme="night"] .notice{background:#263b2d;border-color:#405b43;color:#d4e8d1}
+.app-shell[data-theme="night"] .prototype-disclaimer{background:#332f22;border-color:#5a5036;color:#d5c69e}
+.app-shell[data-theme="night"] .project-card:hover{border-color:#719176;box-shadow:0 5px 17px #0005}
+.app-shell[data-theme="night"] .species-choice,.app-shell[data-theme="night"] .species-manager-row{background:#1d2d25;border-color:#394b3e;color:#dce8dc}
+.app-shell[data-theme="night"] .track-map{background:#24352c}
+@media(max-width:650px){.theme-toggle{padding:5px 8px;font-size:9px}.top-actions{gap:8px}}
+
+/* Admin GPS export: select a user, then individual tracks */
+.attendance-filter-panel select{min-width:165px;padding:8px 9px;border:1px solid #dce5d9;border-radius:8px;background:#fff;color:#405343;font:inherit}
+.admin-gps-track-option{display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid #edf0e9;color:#59695a;font-size:12px;cursor:pointer}
+.admin-gps-track-option input{flex:none;min-width:18px;width:18px;height:18px;margin:0;accent-color:#397448}
+.admin-gps-track-option>span{display:grid;gap:4px;min-width:0;flex:1}
+.admin-gps-track-option strong{overflow-wrap:anywhere;color:#405343}
+.admin-gps-track-option small{color:#778575;font-size:10px}
+.admin-gps-track-option>b{flex:none;font-size:10px}
+
+/* Night theme Field Notes owl badge */
+.app-shell[data-theme="night"] .welcome-art{border-radius:50%;transform:none;background:#30483a;color:#dce8d8}
+
+
+.app-shell[data-theme="night"] .welcome-art{gap:0;}
+.app-shell[data-theme="night"] .welcome-owl{display:block;width:94px;height:88px;flex:0 0 auto;object-fit:contain;}
+.app-shell[data-theme="night"] .welcome-art span{font-size:8px;line-height:1.25;letter-spacing:2px;text-align:center;font-weight:800;color:#e1eadb;}

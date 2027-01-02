@@ -1,8 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { applyLocalDatabaseSchema } from './database/migrations'
-import { LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
+import { LOCAL_DATABASE_NAME as LEGACY_LOCAL_DATABASE_NAME, LOCAL_DATABASE_VERSION } from './database/schema'
 import { nextQueueStatusAfterConflictResolution, refreshConflictedQueueItem } from './conflictResolution'
+import { getCascadeDeletedZoneIds, hasAlreadySyncedDelete, hasTerminalRevokedOperation, observationSnapshotsEqual, shouldSkipZoneDeleteWhenProjectDeleted } from './syncQueue'
 import { createSecureId } from './secureId'
+import { isDeletedRecordExpired } from './deletedRecordRetention'
+import { claimLegacyWorkspaceOwnership, parseActiveWorkspaceUserId, resolveAccountWorkspaceDatabaseNames } from './accountWorkspace'
 
 export type ProjectStatus = '進行中' | '已完成'
 export type Zone = { id: string; name: string; sortOrder: number; remoteId?: string; syncStatus?: 'local' | 'pending' | 'synced' | 'conflict' }
@@ -19,6 +22,10 @@ export type Project = {
   members: string[]
   creatorUserId?: string
   memberAccounts?: ProjectMemberIdentity[]
+  /** Set when a previously synced case is no longer visible to this account in cloud RLS. */
+  accessRevoked?: boolean
+  /** Local-only marker: cloud history stays remote until the user downloads this case again. */
+  localDataReleased?: boolean
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
   createdAt: string
@@ -34,6 +41,8 @@ export type ObservationPhoto = {
 }
 export type SurveyRecord = {
   id: string
+  deviceId?: string
+  deviceSequenceNo?: number
   projectId: string
   zoneId: string
   authorUserId?: string
@@ -59,6 +68,8 @@ export type SurveyRecord = {
 }
 export type AttendanceEvent = {
   id: string
+  deviceId?: string
+  deviceSequenceNo?: number
   eventType: 'clock_in' | 'clock_out'
   recordedAt: string
   latitude: number | null
@@ -74,6 +85,8 @@ export type GpsTrack = {
   status: 'recording' | 'paused' | 'completed' | 'deleted'
   remoteId?: string
   syncStatus?: 'local' | 'pending' | 'synced' | 'conflict'
+  /** Local-only marker: GPS points remain in cloud and are downloaded on demand. */
+  localPointsReleased?: boolean
   createdAt: string
   updatedAt: string
   deletedAt?: string
@@ -180,7 +193,16 @@ function assertNativeSQLiteSuccess(result: unknown, action: string): void {
  * The native app-state row is a compatibility bridge while the UI is migrated
  * from its original single AppData object to the normalized relational tables.
  */
-const BROWSER_DATABASE_NAME = 'log-together-local'
+const LEGACY_BROWSER_DATABASE_NAME = 'log-together-local'
+let activeBrowserDatabaseName = LEGACY_BROWSER_DATABASE_NAME
+let activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+let activeWorkspaceUserId: string | null = null
+const ACTIVE_WORKSPACE_KEY = 'log-together-active-workspace-v1'
+function scopedStorageKey(key: string): string {
+  return activeWorkspaceUserId && activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME
+    ? `${key}:${activeWorkspaceUserId}`
+    : key
+}
 const BROWSER_DATABASE_VERSION = 6
 const OBJECT_STORE = 'app'
 const GPS_POINTS_STORE = 'gps_track_points'
@@ -191,11 +213,21 @@ const GPS_TRACK_SEQUENCE_ID_INDEX = 'track_sequence_id'
 const GPS_TRACK_TIME_INDEX = 'track_time_sequence'
 const DATA_KEY = 'workspace'
 const LEGACY_STORAGE_KEY = 'log-together-local-v1'
-const DELETED_RETENTION_MS = 24 * 60 * 60 * 1000
 let activeAdapter: 'sqlite' | 'indexeddb' | 'localstorage' | null = null
 let nativeDatabaseReady: Promise<void> | null = null
 // Serialize whole-workspace writes so frequent GPS callbacks cannot overlap SQLite transactions.
 let appDataSaveQueue: Promise<void> = Promise.resolve()
+let accountWorkspaceSwitchPending = false
+
+/** Serialize sync-queue mutations with app/GPS writes so workspace switches wait for all local commits. */
+function enqueueAppDataWrite<T>(operation: () => Promise<T>): Promise<T> {
+  if (accountWorkspaceSwitchPending) {
+    return Promise.reject(new Error('帳號資料空間正在切換，請稍後再試'))
+  }
+  const write = appDataSaveQueue.then(operation)
+  appDataSaveQueue = write.then(() => undefined, () => undefined)
+  return write
+}
 // Keep the last committed native snapshot so GPS callbacks can append only new points.
 let lastPersistedNativeSnapshot: AppData | null = null
 let lastPersistedGpsPointsSource: GpsTrackPoint[] | null = null
@@ -261,12 +293,8 @@ function normalizeAppData(value: unknown): AppData {
   if (!value || typeof value !== 'object') return createEmptyAppData()
   const parsed = value as Partial<AppData>
   if (!Array.isArray(parsed.projects) || !Array.isArray(parsed.records)) return createEmptyAppData()
-  const cutoff = Date.now() - DELETED_RETENTION_MS
-  const records = parsed.records.filter(record => {
-    if (!record.deletedAt) return true
-    const deletedTime = new Date(record.deletedAt).getTime()
-    return Number.isFinite(deletedTime) && deletedTime >= cutoff
-  })
+  const records = parsed.records.filter(record => !isDeletedRecordExpired(record.deletedAt))
+  const retainedRecordIds = new Set(records.map(record => record.id))
   return {
     version: 3,
     projects: parsed.projects
@@ -292,9 +320,9 @@ function normalizeAppData(value: unknown): AppData {
       }),
     records: records.map(record => ({ ...record, altitudeRange: typeof record.altitudeRange === 'string' ? record.altitudeRange : '', syncStatus: record.syncStatus ?? 'local' })),
     photos: Array.isArray(parsed.photos) ? parsed.photos.filter(photo => photo && typeof photo.id === 'string' && typeof photo.observationId === 'string' && typeof photo.localUri === 'string' && records.some(record => record.id === photo.observationId)) : [],
-    recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory : [],
+    recordHistory: Array.isArray(parsed.recordHistory) ? parsed.recordHistory.filter(item => retainedRecordIds.has(item.recordId)) : [],
     attendanceEvents: Array.isArray(parsed.attendanceEvents) ? parsed.attendanceEvents : [],
-    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local' })) : [],
+    gpsTracks: Array.isArray(parsed.gpsTracks) ? parsed.gpsTracks.map(track => ({ ...track, syncStatus: track.syncStatus ?? 'local', localPointsReleased: track.localPointsReleased ?? false })) : [],
     gpsTrackPoints: Array.isArray(parsed.gpsTrackPoints) ? parsed.gpsTrackPoints : [],
     speciesCatalog: Array.isArray(parsed.speciesCatalog) ? parsed.speciesCatalog : [],
     habitats: Array.isArray(parsed.habitats) && parsed.habitats.length ? parsed.habitats : [...defaultData.habitats],
@@ -302,13 +330,13 @@ function normalizeAppData(value: unknown): AppData {
   }
 }
 
-function openBrowserDatabase(): Promise<IDBDatabase> {
+function openBrowserDatabase(databaseName = activeBrowserDatabaseName): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is unavailable'))
       return
     }
-    const request = indexedDB.open(BROWSER_DATABASE_NAME, BROWSER_DATABASE_VERSION)
+    const request = indexedDB.open(databaseName, BROWSER_DATABASE_VERSION)
     request.onupgradeneeded = event => {
       const db = request.result
       const transaction = request.transaction
@@ -686,7 +714,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
     }
     saved.gpsTrackPoints.push(...points)
     if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
+    localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
     return
   }
   const db = await openBrowserDatabase()
@@ -699,7 +727,17 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
         const existing = sequenceIndex.getKey([point.trackId, point.sequenceNo])
         existing.onsuccess = () => {
           if (existing.result !== undefined) {
-            transaction.abort()
+            if (!allowExisting) {
+              transaction.abort()
+              return
+            }
+            // A full workspace download may include points already stored on
+            // this browser (for example, the same account's previously synced
+            // track). In that case merge the cloud copy instead of aborting the
+            // entire transaction. If the sequence exists under a different
+            // primary key, replace that stale local row with the cloud row.
+            if (String(existing.result) !== point.id) store.delete(existing.result)
+            store.put(point)
             return
           }
           store.add(point)
@@ -717,6 +755,7 @@ async function performAppendGpsTrackPoints(points: GpsTrackPoint[], allowExistin
 
 /** Serialize GPS batches so native transactions and IndexedDB commits keep sequence order. */
 export function appendGpsTrackPoints(points: GpsTrackPoint[], options: { enqueueSync?: boolean; allowExisting?: boolean } = {}): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，GPS 資料暫時無法寫入'))
   if (!points.length) return Promise.resolve()
   if (gpsPointAppendFailure) return Promise.reject(gpsPointAppendFailure)
   const write = appDataSaveQueue.then(async () => {
@@ -772,47 +811,54 @@ export function isGpsMergePending(track: GpsTrack): boolean {
 }
 
 /** Remove only a partially-created destination track during a failed merge rollback. */
-export async function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
-  if (!trackId) return
-  await appDataSaveQueue
-  if (Capacitor.isNativePlatform()) {
-    await initializeNativeDatabase()
-    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
-    try {
-      await nativeRun('DELETE FROM gps_track_points WHERE track_id = ?', [trackId])
-      await nativeExecute('COMMIT')
-    } catch (error) {
-      try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
-      throw error
-    }
-    return
-  }
-  if (typeof indexedDB === 'undefined') {
-    const saved = readLegacyLocalStorage() ?? createEmptyAppData()
-    saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
-    if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(saved))
-    return
-  }
-  const db = await openBrowserDatabase()
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
-      const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
-      const request = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range)
-      request.onsuccess = () => {
-        const cursor = request.result
-        if (!cursor) return
-        cursor.delete()
-        cursor.continue()
+export function deleteGpsTrackPointsForTrack(trackId: string): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，GPS 資料暫時無法刪除'))
+  if (!trackId) return Promise.resolve()
+  // Serialize this deletion with saves and GPS appends. Account switching waits
+  // for this queue before changing the active database, so a rollback can never
+  // continue against the next account's workspace.
+  const write = appDataSaveQueue.then(async () => {
+    if (Capacitor.isNativePlatform()) {
+      await initializeNativeDatabase()
+      await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+      try {
+        await nativeRun('DELETE FROM gps_track_points WHERE track_id = ?', [trackId])
+        await nativeExecute('COMMIT')
+      } catch (error) {
+        try { await nativeExecute('ROLLBACK') } catch { /* retain original error */ }
+        throw error
       }
-      transaction.oncomplete = () => resolve()
-      transaction.onerror = () => reject(transaction.error ?? new Error('Unable to roll back partial GPS merge'))
-      transaction.onabort = () => reject(transaction.error ?? new Error('GPS merge rollback aborted'))
-    })
-  } finally {
-    db.close()
-  }
+      return
+    }
+    if (typeof indexedDB === 'undefined') {
+      const saved = readLegacyLocalStorage() ?? createEmptyAppData()
+      saved.gpsTrackPoints = saved.gpsTrackPoints.filter(point => point.trackId !== trackId)
+      if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
+      localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(saved))
+      return
+    }
+    const db = await openBrowserDatabase()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(GPS_POINTS_STORE, 'readwrite')
+        const range = IDBKeyRange.bound([trackId, 0], [trackId, Number.MAX_SAFE_INTEGER])
+        const request = transaction.objectStore(GPS_POINTS_STORE).index(GPS_TRACK_SEQUENCE_INDEX).openCursor(range)
+        request.onsuccess = () => {
+          const cursor = request.result
+          if (!cursor) return
+          cursor.delete()
+          cursor.continue()
+        }
+        transaction.oncomplete = () => resolve()
+        transaction.onerror = () => reject(transaction.error ?? new Error('Unable to roll back partial GPS merge'))
+        transaction.onabort = () => reject(transaction.error ?? new Error('GPS merge rollback aborted'))
+      })
+    } finally {
+      db.close()
+    }
+  })
+  appDataSaveQueue = write.catch(() => undefined)
+  return write
 }
 
 export async function loadGpsTrackPointCounts(): Promise<Map<string, number>> {
@@ -873,17 +919,21 @@ export async function loadAllGpsTrackPoints(tracks: GpsTrack[]): Promise<GpsTrac
   return result
 }
 
-async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack[]): Promise<void> {
+async function appendBrowserGpsChanges(
+  points: GpsTrackPoint[],
+  tracks: GpsTrack[],
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
   if (points.length === 0 && tracks.length === 0) return
+  const changes = syncChanges ? collectSyncChanges(syncChanges.before, syncChanges.after) : []
+  const storeNames = changes.length ? [OBJECT_STORE, GPS_POINTS_STORE, SYNC_STORE] : [OBJECT_STORE, GPS_POINTS_STORE]
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const transaction = db.transaction(storeNames, 'readwrite')
       const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
       for (const point of points) gpsStore.put(point)
 
-      // Keep track metadata (recording/paused/completed status and names) in
-      // the workspace snapshot in the same transaction as the point append.
       const appStore = transaction.objectStore(OBJECT_STORE)
       const workspaceRequest = appStore.get(DATA_KEY)
       workspaceRequest.onsuccess = () => {
@@ -893,6 +943,18 @@ async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack
           return
         }
         appStore.put({ ...workspace, gpsTracks: tracks, gpsTrackPoints: [] }, DATA_KEY)
+        if (changes.length) {
+          const syncStore = transaction.objectStore(SYNC_STORE)
+          const queueRequest = syncStore.getAll()
+          queueRequest.onsuccess = () => {
+            try {
+              syncStore.clear()
+              for (const entry of buildSyncStoreEntries(queueRequest.result as SyncStoreItem[], changes, new Date().toISOString())) syncStore.put(entry)
+            } catch {
+              transaction.abort()
+            }
+          }
+        }
       }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to append GPS data'))
@@ -903,17 +965,35 @@ async function appendBrowserGpsChanges(points: GpsTrackPoint[], tracks: GpsTrack
   }
 }
 
-async function writeToIndexedDB(data: AppData, preserveGpsPoints = false): Promise<void> {
+async function writeToIndexedDB(
+  data: AppData,
+  preserveGpsPoints = false,
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
+  const changes = syncChanges ? collectSyncChanges(syncChanges.before, syncChanges.after) : []
+  const storeNames = changes.length ? [OBJECT_STORE, GPS_POINTS_STORE, SYNC_STORE] : [OBJECT_STORE, GPS_POINTS_STORE]
   const db = await openBrowserDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction([OBJECT_STORE, GPS_POINTS_STORE], 'readwrite')
+      const transaction = db.transaction(storeNames, 'readwrite')
       const workspaceSnapshot = { ...data, gpsTrackPoints: [] }
       transaction.objectStore(OBJECT_STORE).put(workspaceSnapshot, DATA_KEY)
       if (!preserveGpsPoints) {
         const gpsStore = transaction.objectStore(GPS_POINTS_STORE)
         gpsStore.clear()
         for (const point of data.gpsTrackPoints) gpsStore.put(point)
+      }
+      if (changes.length) {
+        const syncStore = transaction.objectStore(SYNC_STORE)
+        const queueRequest = syncStore.getAll()
+        queueRequest.onsuccess = () => {
+          try {
+            syncStore.clear()
+            for (const entry of buildSyncStoreEntries(queueRequest.result as SyncStoreItem[], changes, new Date().toISOString())) syncStore.put(entry)
+          } catch {
+            transaction.abort()
+          }
+        }
       }
       transaction.oncomplete = () => resolve()
       transaction.onerror = () => reject(transaction.error ?? new Error('Unable to save local data'))
@@ -927,7 +1007,7 @@ async function writeToIndexedDB(data: AppData, preserveGpsPoints = false): Promi
 function readLegacyLocalStorage(): AppData | null {
   if (typeof localStorage === 'undefined') return null
 
-  const raw = localStorage.getItem(LEGACY_STORAGE_KEY)
+  const raw = localStorage.getItem(scopedStorageKey(LEGACY_STORAGE_KEY))
   if (!raw) return null
 
   let parsed: unknown
@@ -974,35 +1054,35 @@ async function initializeNativeDatabase(): Promise<void> {
       }
 
       const connectionIsConsistent = await nativeSQLite.checkConnectionsConsistency({
-        dbNames: [LOCAL_DATABASE_NAME],
+        dbNames: [activeNativeDatabaseName],
         openModes: ['RW'],
       })
       if (!connectionIsConsistent.result) {
         await nativeSQLite.createConnection({
-          database: LOCAL_DATABASE_NAME,
+          database: activeNativeDatabaseName,
           encrypted: true,
           mode: 'secret',
           version: LOCAL_DATABASE_VERSION,
           readonly: false,
         })
       }
-      const databaseIsOpen = await nativeSQLite.isDBOpen({ database: LOCAL_DATABASE_NAME, readonly: false })
+      const databaseIsOpen = await nativeSQLite.isDBOpen({ database: activeNativeDatabaseName, readonly: false })
       if (!databaseIsOpen.result) {
-        await nativeSQLite.open({ database: LOCAL_DATABASE_NAME, readonly: false })
+        await nativeSQLite.open({ database: activeNativeDatabaseName, readonly: false })
       }
-      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: LOCAL_DATABASE_NAME, readonly: false })
+      const databaseIsEncrypted = await nativeSQLite.isDatabaseEncrypted({ database: activeNativeDatabaseName, readonly: false })
       if (!databaseIsEncrypted.result) {
         throw new Error('Native database encryption verification failed; local database was not used')
       }
       await applyLocalDatabaseSchema({
         query: async statement => nativeSQLite.query({
-          database: LOCAL_DATABASE_NAME,
+          database: activeNativeDatabaseName,
           statement,
           readonly: false,
         }),
         execute: async statement => {
           const result = await nativeSQLite.execute({
-            database: LOCAL_DATABASE_NAME,
+            database: activeNativeDatabaseName,
             statements: statement,
             transaction: false,
             readonly: false,
@@ -1024,7 +1104,7 @@ async function nativeQuery(
   values: SqlValue[] = [],
 ): Promise<Record<string, unknown>[]> {
   const result = await nativeSQLite.query({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statement,
     values,
     readonly: false,
@@ -1038,7 +1118,7 @@ async function nativeQuery(
 
 async function nativeRun(statement: string, values: SqlValue[] = []): Promise<void> {
   const result = await nativeSQLite.run({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statement,
     values,
     transaction: false,
@@ -1049,7 +1129,7 @@ async function nativeRun(statement: string, values: SqlValue[] = []): Promise<vo
 
 async function nativeExecute(statement: string): Promise<void> {
   const result = await nativeSQLite.execute({
-    database: LOCAL_DATABASE_NAME,
+    database: activeNativeDatabaseName,
     statements: statement,
     transaction: false,
     readonly: false,
@@ -1204,6 +1284,8 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
     members: membersByProject.get(asString(row.id)) ?? [],
     creatorUserId: typeof row.creator_user_id === 'string' ? row.creator_user_id : undefined,
     memberAccounts: memberAccountsByProject.get(asString(row.id)) ?? [],
+    accessRevoked: asNumber(row.access_revoked, 0) === 1,
+    localDataReleased: asNumber(row.local_data_released, 0) === 1,
     createdAt: asString(row.created_at),
     ...(typeof row.archived_at === 'string' ? { archivedAt: row.archived_at } : {}),
   }))
@@ -1269,6 +1351,7 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
       id: asString(row.id), name: asString(row.name), startedAt: asString(row.started_at),
       endedAt: typeof row.ended_at === 'string' ? row.ended_at : null,
       status: row.status === 'paused' || row.status === 'completed' || row.status === 'deleted' ? row.status : 'recording',
+      localPointsReleased: asNumber(row.local_points_released, 0) === 1,
       createdAt: asString(row.created_at), updatedAt: asString(row.updated_at),
       ...(typeof row.deleted_at === 'string' ? { deletedAt: row.deleted_at } : {}),
     })),
@@ -1304,7 +1387,12 @@ async function readNativeRelationalData(includeGpsTrackPoints = true): Promise<A
  * app_state remains a recovery snapshot until all future UI features use
  * table-level repositories and the migration path is proven on real devices.
  */
-async function writeNativeRelationalData(data: AppData, preserveGpsTables = false, preserveGpsPoints = preserveGpsTables): Promise<void> {
+async function writeNativeRelationalData(
+  data: AppData,
+  preserveGpsTables = false,
+  preserveGpsPoints = preserveGpsTables,
+  syncChanges?: { before: AppData; after: AppData },
+): Promise<void> {
   const normalized = normalizeAppData(data)
   const now = new Date().toISOString()
   await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
@@ -1347,8 +1435,8 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
     for (const project of normalized.projects) {
       await nativeRun(
         `INSERT INTO projects
-         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, start_date, end_date, description, status, creator_user_id, created_at, updated_at, archived_at, access_revoked, local_data_released)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           project.id,
           project.name,
@@ -1360,6 +1448,8 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
           project.createdAt || now,
           project.createdAt || now,
           project.archivedAt ?? null,
+          project.accessRevoked ? 1 : 0,
+          project.localDataReleased ? 1 : 0,
         ],
       )
 
@@ -1396,12 +1486,13 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
       for (const track of normalized.gpsTracks) {
         await nativeRun(
           `INSERT INTO gps_tracks
-           (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, created_at, updated_at, deleted_at)
-           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
+           (id, creator_user_id, creator_nickname_snapshot, name, started_at, ended_at, status, local_file_uri, remote_object_key, local_points_released, created_at, updated_at, deleted_at)
+           VALUES (?, 'local-user', '目前使用者', ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              name = excluded.name, started_at = excluded.started_at, ended_at = excluded.ended_at,
-             status = excluded.status, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
-          [track.id, track.name, track.startedAt, track.endedAt, track.status, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
+             status = excluded.status, local_points_released = excluded.local_points_released,
+             updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+          [track.id, track.name, track.startedAt, track.endedAt, track.status, track.localPointsReleased ? 1 : 0, track.createdAt || now, track.updatedAt || now, track.deletedAt ?? null],
         )
       }
       if (!preserveGpsPoints) {
@@ -1526,6 +1617,9 @@ async function writeNativeRelationalData(data: AppData, preserveGpsTables = fals
        ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at`,
       [now],
     )
+    // Keep the app rows and their upload intents in the same SQLite transaction.
+    // A queue-write failure must roll back the data write as well.
+    if (syncChanges) await persistSyncChanges(syncChanges.before, syncChanges.after, true)
     await nativeExecute('COMMIT')
   } catch (error) {
     try {
@@ -1563,7 +1657,7 @@ function canAppendGpsOnly(snapshot: AppData, sourceReferences: NonGpsReferences)
   return true
 }
 
-async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
+async function appendNativeGpsChanges(snapshot: AppData, persistQueue = true): Promise<void> {
   const previous = lastPersistedNativeSnapshot
   if (!previous) throw new Error('GPS append baseline is unavailable')
 
@@ -1600,6 +1694,8 @@ async function appendNativeGpsChanges(snapshot: AppData): Promise<void> {
         [point.id, point.trackId, point.sequenceNo, point.recordedAt, point.latitude, point.longitude, point.altitudeM, point.accuracyM, point.speedMps, point.headingDegrees],
       )
     }
+    // GPS track metadata is syncable; enqueue its change before committing points/track rows.
+    if (persistQueue) await persistSyncChanges(previous, snapshot, true)
     await nativeExecute('COMMIT')
   } catch (error) {
     try {
@@ -1694,7 +1790,7 @@ export type SyncQueueItem = {
   payload: unknown
   basePayload?: unknown
   idempotencyKey: string
-  status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict'
+  status: 'pending' | 'uploading' | 'synced' | 'failed' | 'conflict' | 'revoked'
   attemptCount: number
   lastError?: string
   lastAttemptAt?: string
@@ -1716,31 +1812,40 @@ export type SyncConflictItem = {
 }
 type SyncStoreItem = ({ kind: 'queue' } & SyncQueueItem) | ({ kind: 'conflict' } & SyncConflictItem)
 
-function syncEntityMap(data: AppData): Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }> {
+function syncEntityMap(data: AppData, excludedProjectIds: ReadonlySet<string> = new Set()): Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }> {
   const entities = new Map<string, { type: SyncEntityType; id: string; value: unknown; updatedAt: string; deleted: boolean }>()
   const put = (type: SyncEntityType, id: string, value: unknown, updatedAt: string, deleted = false) => entities.set(type + ':' + id, { type, id, value, updatedAt, deleted })
   for (const project of data.projects) {
-    put('project', project.id, project, project.createdAt)
+    if (project.accessRevoked || excludedProjectIds.has(project.id)) continue
+    const { accessRevoked: _accessRevoked, localDataReleased: _localDataReleased, ...syncableProject } = project
+    put('project', project.id, syncableProject, project.createdAt)
     for (const zone of project.zones) put('zone', zone.id, { ...zone, projectId: project.id }, project.createdAt)
   }
-  for (const record of data.records) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
-  for (const history of data.recordHistory) put('observation_history', history.id, history, history.changedAt)
-  for (const photo of data.photos) put('photo', photo.id, photo, photo.createdAt)
+  for (const record of data.records) if (!excludedProjectIds.has(record.projectId)) put('observation', record.id, record, record.updatedAt, !!record.deletedAt)
+  const excludedRecordIds = new Set(data.records.filter(record => excludedProjectIds.has(record.projectId)).map(record => record.id))
+  for (const history of data.recordHistory) if (!excludedRecordIds.has(history.recordId)) put('observation_history', history.id, history, history.changedAt)
+  for (const photo of data.photos) if (!excludedRecordIds.has(photo.observationId)) put('photo', photo.id, photo, photo.createdAt)
   for (const event of data.attendanceEvents) put('attendance_event', event.id, event, event.recordedAt)
   for (const track of data.gpsTracks) put('gps_track', track.id, track, track.updatedAt, track.status === 'deleted' || !!track.deletedAt)
   return entities
 }
 
 function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] {
-  const previous = syncEntityMap(before)
-  const current = syncEntityMap(after)
+  const revokedProjectIds = new Set([...before.projects, ...after.projects].filter(project => project.accessRevoked).map(project => project.id))
+  const previous = syncEntityMap(before, revokedProjectIds)
+  const current = syncEntityMap(after, revokedProjectIds)
+  const previousProjectIds = before.projects.map(project => project.id)
+  const currentProjectIds = after.projects.map(project => project.id)
   const changes: Omit<SyncQueueItem, 'id' | 'idempotencyKey' | 'status' | 'attemptCount' | 'createdAt' | 'updatedAt'>[] = []
   for (const [key, entity] of current) {
     const old = previous.get(key)
-    if (old && JSON.stringify(old.value) === JSON.stringify(entity.value) && old.deleted === entity.deleted) continue
+    const sameValue = old && (entity.type === 'observation'
+      ? observationSnapshotsEqual(old.value, entity.value)
+      : JSON.stringify(old.value) === JSON.stringify(entity.value))
+    if (old && sameValue && old.deleted === entity.deleted) continue
     changes.push({
       entityType: entity.type, entityId: entity.id,
-      operation: entity.deleted ? 'delete' : old ? 'update' : 'create',
+      operation: entity.deleted ? (entity.type === 'observation' && !old ? 'create' : 'delete') : old ? 'update' : 'create',
       payload: entity.value,
       basePayload: old?.value,
       lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
@@ -1748,6 +1853,10 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   }
   for (const [key, entity] of previous) {
     if (current.has(key)) continue
+    if (entity.type === 'zone') {
+      const projectId = String((entity.value as { projectId?: unknown }).projectId ?? '')
+      if (projectId && shouldSkipZoneDeleteWhenProjectDeleted(previousProjectIds, currentProjectIds, projectId)) continue
+    }
     changes.push({
       entityType: entity.type, entityId: entity.id, operation: 'delete',
       payload: entity.value, basePayload: entity.value, lastError: undefined, lastAttemptAt: undefined, nextAttemptAt: undefined,
@@ -1756,15 +1865,67 @@ function collectSyncChanges(before: AppData, after: AppData): Omit<SyncQueueItem
   return changes
 }
 
-async function persistSyncChanges(before: AppData | null, after: AppData): Promise<void> {
+function buildSyncStoreEntries(
+  existing: SyncStoreItem[],
+  changes: ReturnType<typeof collectSyncChanges>,
+  now: string,
+): SyncStoreItem[] {
+  const cascadedZoneIds = new Set(getCascadeDeletedZoneIds(changes))
+  const output: SyncStoreItem[] = existing
+    .filter(item => !(item.entityType === 'zone' && cascadedZoneIds.has(item.entityId) &&
+      (item.kind === 'conflict' || item.status !== 'synced')))
+    .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
+      !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
+    .map(item => {
+      if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
+      const change = changes.find(value => value.entityType === item.entityType && value.entityId === item.entityId)
+      if (!change) return item
+      const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
+      return { ...item, localValue: latestPayload[item.fieldName] ?? null }
+    })
+  for (const change of changes) {
+    const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
+    // A soft-deleted entity remains in the local snapshot after upload. Do not
+    // recreate its delete operation when an unrelated later save is diffed.
+    if (hasTerminalRevokedOperation(existing, change) || hasAlreadySyncedDelete(existing, change)) continue
+    if (priorConflict?.kind === 'queue') {
+      output.push(refreshConflictedQueueItem(priorConflict, change, now))
+      continue
+    }
+    const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
+    if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') {
+      if (change.entityType === 'observation') {
+        // A locally created observation deleted before first sync must still
+        // reach the cloud as a tombstone so its device sequence remains auditable.
+        output.push({
+          kind: 'queue', ...change, operation: 'create', basePayload: undefined,
+          id: createId(), idempotencyKey: ['observation', change.entityId, 'create', now].join(':'),
+          status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now,
+        })
+      }
+      continue
+    }
+    const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
+    output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
+  }
+  return output
+}
+
+async function persistSyncChanges(before: AppData | null, after: AppData, transactionAlreadyOpen = false): Promise<void> {
   if (!before || !activeAdapter) return
   const changes = collectSyncChanges(before, after)
   if (!changes.length) return
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
-    await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
+    if (!transactionAlreadyOpen) await nativeExecute('BEGIN IMMEDIATE TRANSACTION')
     try {
+      const cascadedZoneIds = getCascadeDeletedZoneIds(changes)
+      for (const zoneId of cascadedZoneIds) {
+        await nativeRun("DELETE FROM sync_queue WHERE entity_type = 'zone' AND entity_id = ? AND status IN ('pending', 'uploading', 'failed', 'conflict')", [zoneId])
+        await nativeRun("DELETE FROM sync_conflicts WHERE entity_type = 'zone' AND entity_id = ?", [zoneId])
+      }
       const priorRows = await nativeQuery("SELECT id, entity_type, entity_id, operation, base_payload_json, status FROM sync_queue WHERE status IN ('pending', 'failed', 'conflict')")
+      const terminalRows = await nativeQuery("SELECT entity_type, entity_id, operation, status FROM sync_queue WHERE status = 'revoked' OR (status = 'synced' AND operation = 'delete')")
       for (const change of changes) {
         const matchingPrior = priorRows.filter(row => row.entity_type === change.entityType && row.entity_id === change.entityId)
         const prior = matchingPrior.find(row => row.status === 'conflict') ?? matchingPrior[0]
@@ -1789,6 +1950,9 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
         await nativeRun("DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ? AND status IN ('pending', 'failed')", [change.entityType, change.entityId])
         // A not-yet-uploaded create followed by delete cancels out locally.
         if (prior?.operation === 'create' && change.operation === 'delete') continue
+        // A previously accepted delete is terminal for this entity. Ignore a
+        // repeated diff instead of sending the same deletion again.
+        if (hasTerminalRevokedOperation(terminalRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change) || hasAlreadySyncedDelete(terminalRows.map(row => ({ entityType: String(row.entity_type), entityId: String(row.entity_id), operation: String(row.operation), status: String(row.status) })), change)) continue
         const operation = prior?.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
         const id = createId()
         const key = [change.entityType, change.entityId, operation, now].join(':')
@@ -1797,35 +1961,14 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
           [id, change.entityType, change.entityId, operation, JSON.stringify(change.payload), (typeof prior?.base_payload_json === 'string' ? prior.base_payload_json : change.basePayload === undefined ? null : JSON.stringify(change.basePayload)), key, now, now])
       }
-      await nativeExecute('COMMIT')
-    } catch (error) { try { await nativeExecute('ROLLBACK') } catch {} throw error }
+      if (!transactionAlreadyOpen) await nativeExecute('COMMIT')
+    } catch (error) {
+      if (!transactionAlreadyOpen) { try { await nativeExecute('ROLLBACK') } catch {} }
+      throw error
+    }
     return
   }
-  const buildEntries = (existing: SyncStoreItem[]): SyncStoreItem[] => {
-    const output: SyncStoreItem[] = existing
-      .filter(item => item.kind !== 'queue' || !['pending', 'failed', 'conflict'].includes(item.status) ||
-        !changes.some(change => change.entityType === item.entityType && change.entityId === item.entityId))
-      .map(item => {
-        if (item.kind !== 'conflict' || item.status !== 'unresolved') return item
-        const change = changes.find(value => value.entityType === item.entityType && value.entityId === item.entityId)
-        if (!change) return item
-        const latestPayload = change.payload && typeof change.payload === 'object' ? change.payload as Record<string, unknown> : {}
-        return { ...item, localValue: latestPayload[item.fieldName] ?? null }
-      })
-    for (const change of changes) {
-      const priorConflict = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && item.status === 'conflict')
-      if (priorConflict?.kind === 'queue') {
-        // Reuse the blocked queue entry; never create a pending duplicate.
-        output.push(refreshConflictedQueueItem(priorConflict, change, now))
-        continue
-      }
-      const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
-      if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
-      const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
-      output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
-    }
-    return output
-  }
+
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try {
@@ -1835,7 +1978,7 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
         const request = store.getAll()
         request.onsuccess = () => {
           const old = request.result as SyncStoreItem[]
-          const entries = buildEntries(old)
+          const entries = buildSyncStoreEntries(old, changes, now)
           store.clear()
           for (const entry of entries) store.put(entry)
         }
@@ -1847,11 +1990,11 @@ async function persistSyncChanges(before: AppData | null, after: AppData): Promi
     return
   }
   const queue = readLocalStorageSyncItems()
-  localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(buildEntries(queue)))
+  localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(buildSyncStoreEntries(queue, changes, now)))
 }
 
 function readLocalStorageSyncItems(): SyncStoreItem[] {
-  try { const raw = localStorage.getItem(SYNC_QUEUE_KEY); return raw ? JSON.parse(raw) as SyncStoreItem[] : [] } catch { return [] }
+  try { const raw = localStorage.getItem(scopedStorageKey(SYNC_QUEUE_KEY)); return raw ? JSON.parse(raw) as SyncStoreItem[] : [] } catch { return [] }
 }
 
 export async function listSyncQueue(): Promise<SyncQueueItem[]> {
@@ -1906,7 +2049,7 @@ export async function listSyncConflicts(): Promise<SyncConflictItem[]> {
 }
 
 /** Re-queue interrupted uploads after app restart; remote operations are idempotent. */
-export async function recoverInterruptedSyncQueue(): Promise<number> {
+async function performRecoverInterruptedSyncQueue(): Promise<number> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1933,7 +2076,7 @@ export async function getDueSyncQueueItems(limit = 50): Promise<SyncQueueItem[]>
     .slice(0, Math.max(1, Math.min(200, limit)))
 }
 
-export async function markSyncQueueItemUploading(id: string): Promise<void> {
+async function performMarkSyncQueueItemUploading(id: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1947,7 +2090,7 @@ export async function markSyncQueueItemUploading(id: string): Promise<void> {
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
+async function performMarkSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date()
   const rows = await listSyncQueue()
@@ -1969,7 +2112,7 @@ export async function markSyncQueueItemFailed(id: string, errorMessage: string):
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
+async function performMarkSyncQueueItemConflicted(id: string, message: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1983,7 +2126,22 @@ export async function markSyncQueueItemConflicted(id: string, message: string): 
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function markSyncQueueItemSynced(id: string): Promise<void> {
+async function performMarkSyncQueueItemRevoked(id: string, message: string): Promise<void> {
+  if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
+  const now = new Date().toISOString()
+  const safeMessage = message.slice(0, 1000)
+  if (activeAdapter === 'sqlite') {
+    await nativeRun("UPDATE sync_queue SET status = 'revoked', last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?", [safeMessage, now, id])
+    return
+  }
+  const all = await readAllBrowserSyncItems()
+  const updated = all.map(entry => entry.kind === 'queue' && entry.id === id
+    ? { ...entry, status: 'revoked' as const, lastError: safeMessage, nextAttemptAt: undefined, updatedAt: now }
+    : entry)
+  await writeAllBrowserSyncItems(updated)
+}
+
+async function performMarkSyncQueueItemSynced(id: string): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -1997,7 +2155,7 @@ export async function markSyncQueueItemSynced(id: string): Promise<void> {
   await writeAllBrowserSyncItems(updated)
 }
 
-export async function retryFailedSyncQueue(): Promise<number> {
+async function performRetryFailedSyncQueue(): Promise<number> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const now = new Date().toISOString()
   if (activeAdapter === 'sqlite') {
@@ -2022,11 +2180,11 @@ export async function retryFailedSyncQueue(): Promise<number> {
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); const store = tx.objectStore(SYNC_STORE); for (const item of next) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('重設同步佇列失敗')) }) } finally { db.close() }
-  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(next))
+  } else localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(next))
   return count
 }
 
-export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
+async function performRecordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const item: SyncConflictItem = { ...conflict, id: createId(), createdAt: new Date().toISOString(), status: 'unresolved' }
   if (activeAdapter === 'sqlite') {
@@ -2039,10 +2197,10 @@ export async function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' |
   if (activeAdapter === 'indexeddb') {
     const db = await openBrowserDatabase()
     try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'); tx.objectStore(SYNC_STORE).put(stored); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('保存衝突資料失敗')) }) } finally { db.close() }
-  } else localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify([...readLocalStorageSyncItems(), stored]))
+  } else localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify([...readLocalStorageSyncItems(), stored]))
 }
 
-export async function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
+async function performResolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
   if (resolution === 'merged' && arguments.length < 3) throw new Error('合併衝突時必須提供合併後的欄位值')
   if (!activeAdapter) throw new Error('本機資料庫尚未初始化')
   const conflict = (await listSyncConflicts()).find(item => item.id === id)
@@ -2111,12 +2269,13 @@ async function readAllBrowserSyncItems(): Promise<SyncStoreItem[]> {
   try { return await new Promise<SyncStoreItem[]>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readonly'), req = tx.objectStore(SYNC_STORE).getAll(); req.onsuccess = () => resolve(req.result as SyncStoreItem[]); req.onerror = () => reject(req.error ?? new Error('讀取同步資料失敗')) }) } finally { db.close() }
 }
 async function writeAllBrowserSyncItems(items: SyncStoreItem[]): Promise<void> {
-  if (activeAdapter !== 'indexeddb') { localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items)); return }
+  if (activeAdapter !== 'indexeddb') { localStorage.setItem(scopedStorageKey(SYNC_QUEUE_KEY), JSON.stringify(items)); return }
   const db = await openBrowserDatabase()
   try { await new Promise<void>((resolve, reject) => { const tx = db.transaction(SYNC_STORE, 'readwrite'), store = tx.objectStore(SYNC_STORE); store.clear(); for (const item of items) store.put(item); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error ?? new Error('更新同步資料失敗')) }) } finally { db.close() }
 }
 
 export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolean; skipSyncQueue?: boolean } = {}): Promise<void> {
+  if (accountWorkspaceSwitchPending) return Promise.reject(new Error('帳號資料空間正在切換，資料暫時無法寫入'))
   const sourceReferences = getNonGpsReferences(data)
   const performWrite = async () => {
     const baselineSnapshot = lastPersistedNativeSnapshot
@@ -2133,7 +2292,11 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       if (!previous) throw new Error('GPS append baseline is unavailable')
       const committedPointCount = data.gpsTrackPoints.length
       const newPoints = data.gpsTrackPoints.slice(lastPersistedGpsPointCount)
-      await appendBrowserGpsChanges(newPoints, data.gpsTracks)
+      await appendBrowserGpsChanges(
+        newPoints,
+        data.gpsTracks,
+        previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+      )
       lastPersistedNativeSnapshot = {
         ...previous,
         // Preserve source identity so unrelated saves can keep GPS tables intact.
@@ -2149,7 +2312,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       // GPS callbacks append to one shared array. Capture the commit boundary
       // before awaiting SQLite so points received during the transaction remain pending.
       const committedPointCount = data.gpsTrackPoints.length
-      await appendNativeGpsChanges(data)
+      await appendNativeGpsChanges(data, !options.skipSyncQueue)
       const previous = lastPersistedNativeSnapshot
       if (!previous) throw new Error('GPS append baseline is unavailable')
       lastPersistedNativeSnapshot = {
@@ -2173,8 +2336,12 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
         data.gpsTracks === previous.gpsTracks &&
         data.gpsTrackPoints === lastPersistedGpsPointsSource &&
         data.gpsTrackPoints.length === lastPersistedGpsPointCount
-      await writeNativeRelationalData(snapshot, preserveGpsTables, preserveGpsPoints)
-      if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+      await writeNativeRelationalData(
+        snapshot,
+        preserveGpsTables,
+        preserveGpsPoints,
+        previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+      )
       lastPersistedNativeSnapshot = {
         ...snapshot,
         // Retain the source-array identity for constant-time append detection.
@@ -2187,7 +2354,7 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
     }
     if (activeAdapter === 'localstorage') {
       if (typeof localStorage === 'undefined') throw new Error('No supported local storage is available')
-      localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify(snapshot))
+      localStorage.setItem(scopedStorageKey(LEGACY_STORAGE_KEY), JSON.stringify(snapshot))
       if (baselineSnapshot && !options.skipSyncQueue) await persistSyncChanges(baselineSnapshot, data)
       return
     }
@@ -2199,8 +2366,11 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
       data.gpsTracks === previous.gpsTracks &&
       data.gpsTrackPoints === lastPersistedGpsPointsSource &&
       data.gpsTrackPoints.length === lastPersistedGpsPointCount)
-    await writeToIndexedDB(snapshot, preserveExistingGpsPoints)
-    if (previous && !options.skipSyncQueue) await persistSyncChanges(previous, data)
+    await writeToIndexedDB(
+      snapshot,
+      preserveExistingGpsPoints,
+      previous && !options.skipSyncQueue ? { before: previous, after: data } : undefined,
+    )
     lastPersistedNativeSnapshot = {
       ...snapshot,
       gpsTracks: data.gpsTracks,
@@ -2233,6 +2403,130 @@ export function saveAppData(data: AppData, options: { preserveGpsPoints?: boolea
   return write
 }
 
+/**
+ * Select an isolated local workspace for an authenticated account.
+ * The original database remains the legacy workspace for its existing owner;
+ * other accounts receive deterministic, separate encrypted/IndexedDB stores.
+ */
+export async function restoreActiveAccountWorkspace(): Promise<void> {
+  if (typeof localStorage === 'undefined') return
+  const raw = localStorage.getItem(ACTIVE_WORKSPACE_KEY)
+  if (!raw) return
+  try {
+    const savedUserId = parseActiveWorkspaceUserId(raw)
+
+    // The selector is stored in localStorage and is therefore not trusted.
+    // Re-read the legacy workspace owner and derive both database names from
+    // the authenticated account ID instead of accepting persisted DB names.
+    let legacyOwnerUserId: string | null = null
+    if (Capacitor.isNativePlatform()) {
+      if (activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME) {
+        activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+        nativeDatabaseReady = null
+      }
+      await initializeNativeDatabase()
+      const owners = await nativeQuery("SELECT user_id FROM auth_device_owner WHERE id = 'current'")
+      if (typeof owners[0]?.user_id === 'string') legacyOwnerUserId = owners[0].user_id as string
+    } else if (typeof indexedDB !== 'undefined') {
+      const db = await openBrowserDatabase(LEGACY_BROWSER_DATABASE_NAME)
+      try {
+        legacyOwnerUserId = await new Promise<string | null>((resolve, reject) => {
+          const transaction = db.transaction(OBJECT_STORE, 'readonly')
+          const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+          request.onsuccess = () => {
+            const value = request.result as { userId?: unknown } | undefined
+            resolve(typeof value?.userId === 'string' ? value.userId : null)
+          }
+          request.onerror = () => reject(request.error ?? new Error('無法讀取既有帳號資料'))
+        })
+      } finally { db.close() }
+    } else {
+      try {
+        const owner = JSON.parse(localStorage.getItem('log-together-device-owner-v1') ?? 'null') as { userId?: unknown } | null
+        if (typeof owner?.userId === 'string') legacyOwnerUserId = owner.userId
+      } catch { /* preserve malformed legacy data; use the isolated default only */ }
+    }
+
+    const { nativeDatabaseName, browserDatabaseName } =
+      await resolveAccountWorkspaceDatabaseNames(savedUserId, legacyOwnerUserId)
+    activeWorkspaceUserId = savedUserId
+    if (activeNativeDatabaseName !== nativeDatabaseName) {
+      activeNativeDatabaseName = nativeDatabaseName
+      nativeDatabaseReady = null
+    }
+    activeBrowserDatabaseName = browserDatabaseName
+    localStorage.setItem(ACTIVE_WORKSPACE_KEY, JSON.stringify({
+      userId: savedUserId,
+      nativeDatabaseName,
+      browserDatabaseName,
+    }))
+  } catch {
+    // Never silently fall back to the legacy workspace: doing so could restore
+    // a different account's cached session and expose its local data.
+    throw new Error('無法安全恢復上次使用的帳號資料空間；為避免載入其他帳號資料，已停止自動登入。請重新登入。')
+  }
+}
+
+async function performSetActiveAccountWorkspace(userId: string): Promise<void> {
+  if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
+  if (activeWorkspaceUserId === userId) return
+  await appDataSaveQueue
+  if (nativeDatabaseReady) await nativeDatabaseReady
+
+  let legacyOwner: { userId: string; accountName: string } | null = null
+  if (Capacitor.isNativePlatform()) {
+    if (activeNativeDatabaseName !== LEGACY_LOCAL_DATABASE_NAME) {
+      activeNativeDatabaseName = LEGACY_LOCAL_DATABASE_NAME
+      nativeDatabaseReady = null
+    }
+    await initializeNativeDatabase()
+    const owners = await nativeQuery("SELECT user_id, account_name FROM auth_device_owner WHERE id = 'current'")
+    const owner = owners[0]
+    if (typeof owner?.user_id === 'string' && typeof owner.account_name === 'string') {
+      legacyOwner = { userId: owner.user_id, accountName: owner.account_name }
+    }
+  } else if (typeof indexedDB !== 'undefined') {
+    const db = await openBrowserDatabase(LEGACY_BROWSER_DATABASE_NAME)
+    try {
+      legacyOwner = await new Promise<{ userId: string; accountName: string } | null>((resolve, reject) => {
+        const transaction = db.transaction(OBJECT_STORE, 'readonly')
+        const request = transaction.objectStore(OBJECT_STORE).get('auth-device-owner')
+        request.onsuccess = () => {
+          const value = request.result as { userId?: unknown; accountName?: unknown } | undefined
+          resolve(value && typeof value.userId === 'string' && typeof value.accountName === 'string'
+            ? { userId: value.userId, accountName: value.accountName }
+            : null)
+        }
+        request.onerror = () => reject(request.error ?? new Error('無法讀取既有帳號資料'))
+      })
+    } finally { db.close() }
+  } else if (typeof localStorage !== 'undefined') {
+    try {
+      const raw = localStorage.getItem('log-together-device-owner-v1')
+      if (raw) legacyOwner = JSON.parse(raw) as { userId: string; accountName: string }
+    } catch { /* preserve malformed legacy data; do not overwrite it */ }
+  }
+
+  const { nativeDatabaseName, browserDatabaseName } =
+    await resolveAccountWorkspaceDatabaseNames(userId, legacyOwner?.userId ?? null)
+  // Never carry write baselines or pending GPS errors across account boundaries.
+  lastPersistedNativeSnapshot = null
+  lastPersistedGpsPointsSource = null
+  lastPersistedGpsPointCount = 0
+  lastPersistedFirstGpsPoint = undefined
+  lastPersistedLastGpsPoint = undefined
+  lastPersistedNonGpsReferences = null
+  gpsPointAppendFailure = null
+  appDataSaveQueue = Promise.resolve()
+  activeWorkspaceUserId = userId
+  activeNativeDatabaseName = nativeDatabaseName
+  activeBrowserDatabaseName = browserDatabaseName
+  nativeDatabaseReady = null
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(ACTIVE_WORKSPACE_KEY, JSON.stringify({ userId, nativeDatabaseName, browserDatabaseName }))
+  }
+}
+
 /** Bind local workspace data to the first authenticated account on this device. */
 export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountName: string } | null> {
   if (Capacitor.isNativePlatform()) {
@@ -2244,7 +2538,7 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
       : null
   }
   if (typeof indexedDB === 'undefined') {
-    const raw = localStorage.getItem('log-together-device-owner-v1')
+    const raw = localStorage.getItem(scopedStorageKey('log-together-device-owner-v1'))
     if (!raw) return null
     try { return JSON.parse(raw) as { userId: string; accountName: string } } catch { return null }
   }
@@ -2265,10 +2559,18 @@ export async function loadAuthDeviceOwner(): Promise<{ userId: string; accountNa
   } finally { db.close() }
 }
 
-export async function bindAuthDeviceOwner(userId: string, accountName: string): Promise<void> {
+export async function bindAuthDeviceOwner(userId: string, accountName: string, nickname = accountName): Promise<void> {
   const current = await loadAuthDeviceOwner()
   if (current && current.userId !== userId) {
     throw new Error(`這台裝置的本機資料已綁定帳號「${current.accountName}」。為避免不同帳號看到彼此的未同步資料，目前不允許直接切換帳號。`)
+  }
+  const isLegacyWorkspace = Capacitor.isNativePlatform()
+    ? activeNativeDatabaseName === LEGACY_LOCAL_DATABASE_NAME
+    : activeBrowserDatabaseName === LEGACY_BROWSER_DATABASE_NAME
+  if (isLegacyWorkspace) {
+    const legacyData = await loadAppData()
+    const claimedData = claimLegacyWorkspaceOwnership(legacyData, userId, accountName, nickname)
+    if (claimedData !== legacyData) await saveAppData(claimedData)
   }
   if (current) return
   if (Capacitor.isNativePlatform()) {
@@ -2282,7 +2584,7 @@ export async function bindAuthDeviceOwner(userId: string, accountName: string): 
     return
   }
   if (typeof indexedDB === 'undefined') {
-    localStorage.setItem('log-together-device-owner-v1', JSON.stringify({ userId, accountName }))
+    localStorage.setItem(scopedStorageKey('log-together-device-owner-v1'), JSON.stringify({ userId, accountName }))
     return
   }
   const db = await openBrowserDatabase()
@@ -2305,7 +2607,7 @@ export async function loadAuthSessionCache(): Promise<string | null> {
     return typeof rows[0]?.payload_json === 'string' ? rows[0].payload_json as string : null
   }
   if (typeof localStorage === 'undefined') return null
-  return localStorage.getItem('log-together-auth-v1')
+  return localStorage.getItem(scopedStorageKey('log-together-auth-v1'))
 }
 
 export async function saveAuthSessionCache(payload: string | null): Promise<void> {
@@ -2324,10 +2626,59 @@ export async function saveAuthSessionCache(payload: string | null): Promise<void
     return
   }
   if (typeof localStorage === 'undefined') throw new Error('No supported session storage is available')
-  if (payload === null) localStorage.removeItem('log-together-auth-v1')
-  else localStorage.setItem('log-together-auth-v1', payload)
+  if (payload === null) localStorage.removeItem(scopedStorageKey('log-together-auth-v1'))
+  else localStorage.setItem(scopedStorageKey('log-together-auth-v1'), payload)
 }
 
 export function createId(): string {
   return createSecureId()
+}
+
+/** Queue sync-state writes behind app/GPS persistence before changing accounts. */
+export function recoverInterruptedSyncQueue(): Promise<number> {
+  return enqueueAppDataWrite(performRecoverInterruptedSyncQueue)
+}
+export function markSyncQueueItemUploading(id: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemUploading(id))
+}
+export function markSyncQueueItemFailed(id: string, errorMessage: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemFailed(id, errorMessage))
+}
+export function markSyncQueueItemConflicted(id: string, message: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemConflicted(id, message))
+}
+export function markSyncQueueItemRevoked(id: string, message: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemRevoked(id, message))
+}
+export async function settleRevokedSyncQueueItems(): Promise<number> {
+  const rows = await listSyncQueue()
+  const revoked = rows.filter(item => item.status === 'failed' && /雲端資料已不存在或目前帳號已失去存取權/.test(item.lastError ?? ''))
+  for (const item of revoked) await markSyncQueueItemRevoked(item.id, '案件權限已撤銷；此筆本機變更不再上傳，原始本機資料仍保留供查看。')
+  return revoked.length
+}
+export function markSyncQueueItemSynced(id: string): Promise<void> {
+  return enqueueAppDataWrite(() => performMarkSyncQueueItemSynced(id))
+}
+export function retryFailedSyncQueue(): Promise<number> {
+  return enqueueAppDataWrite(performRetryFailedSyncQueue)
+}
+export function recordSyncConflict(conflict: Omit<SyncConflictItem, 'id' | 'createdAt' | 'status'>): Promise<void> {
+  return enqueueAppDataWrite(() => performRecordSyncConflict(conflict))
+}
+export function resolveSyncConflict(id: string, resolution: 'local' | 'remote' | 'merged', mergedValue?: unknown): Promise<void> {
+  return enqueueAppDataWrite(() => performResolveSyncConflict(id, resolution, mergedValue))
+}
+
+/** Block new local writes while draining the previous account's pending writes. */
+export async function setActiveAccountWorkspace(userId: string): Promise<void> {
+  if (!userId.trim()) throw new Error('無法識別登入帳號，未切換本機資料空間')
+  if (activeWorkspaceUserId === userId) return
+  if (accountWorkspaceSwitchPending) throw new Error('另一個帳號資料空間切換仍在進行中')
+  accountWorkspaceSwitchPending = true
+  try {
+    await appDataSaveQueue
+    await performSetActiveAccountWorkspace(userId)
+  } finally {
+    accountWorkspaceSwitchPending = false
+  }
 }

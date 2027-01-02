@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mergeThreeWay } from '../src/services/merge.ts'
+import { mergeThreeWay, requireRemoteRowForUpdate } from '../src/services/merge.ts'
 
 test('merges edits to different fields from both devices', () => {
   const result = mergeThreeWay(
@@ -83,4 +83,14 @@ test('imports cloud-only history rows without replacing local history', async ()
     { id: 'history-local', after: { count: 2 } },
     { id: 'history-cloud', after: { count: 3 } },
   ])
+})
+
+
+test('fails closed when an update cannot find its remote row', () => {
+  assert.throws(
+    () => requireRemoteRowForUpdate([]),
+    /雲端資料已不存在或目前帳號已失去存取權/,
+  )
+  const row = { id: 'existing-row' }
+  assert.equal(requireRemoteRowForUpdate([row]), row)
 })

@@ -1,5 +1,5 @@
 /**
- * LOG TOGETHER local relational schema, version 3.
+ * LOG TOGETHER local relational schema, version 5.
  *
  * This file intentionally contains SQL only. It is compiled and reviewed in the
  * web build, but is not executed by the browser adapter. The native SQLite
@@ -14,7 +14,7 @@
  */
 
 export const LOCAL_DATABASE_NAME = 'log_together'
-export const LOCAL_DATABASE_VERSION = 3
+export const LOCAL_DATABASE_VERSION = 6
 
 export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS app_state (
@@ -69,6 +69,8 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     archived_at TEXT,
+    access_revoked INTEGER NOT NULL DEFAULT 0 CHECK (access_revoked IN (0, 1)),
+    local_data_released INTEGER NOT NULL DEFAULT 0 CHECK (local_data_released IN (0, 1)),
     CHECK (end_date >= start_date)
   )`,
 
@@ -186,6 +188,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
       CHECK (status IN ('recording', 'paused', 'completed', 'deleted')),
     local_file_uri TEXT,
     remote_object_key TEXT,
+    local_points_released INTEGER NOT NULL DEFAULT 0 CHECK (local_points_released IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     deleted_at TEXT
@@ -246,7 +249,7 @@ export const LOCAL_DATABASE_SCHEMA: readonly string[] = [
     base_payload_json TEXT,
     idempotency_key TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending'
-      CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
+      CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict', 'revoked')),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT,
     last_attempt_at TEXT,

@@ -1,6 +1,7 @@
 import {
   getDueSyncQueueItems,
   markSyncQueueItemFailed,
+  markSyncQueueItemRevoked,
   markSyncQueueItemConflicted,
   markSyncQueueItemSynced,
   markSyncQueueItemUploading,
@@ -27,6 +28,7 @@ export async function runManualSync(
     getDue: getDueSyncQueueItems,
     markUploading: markSyncQueueItemUploading,
     markFailed: markSyncQueueItemFailed,
+    markRevoked: markSyncQueueItemRevoked,
     markConflicted: markSyncQueueItemConflicted,
     markSynced: markSyncQueueItemSynced,
     recordConflict: recordSyncConflict,

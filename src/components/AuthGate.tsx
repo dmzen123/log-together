@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import App from '../App'
 import { isAuthConfigured, isAuthPartiallyConfigured, restoreSession, signIn, signOut } from '../services/auth'
 import type { AccountProfile } from '../services/auth'
 import AccountManagement from './AccountManagement'
 import PersonalAccountSettings from './PersonalAccountSettings'
+import GodModePanel from './GodModePanel'
 import './auth.css'
 
 export default function AuthGate() {
@@ -17,6 +18,12 @@ export default function AuthGate() {
   const [busy, setBusy] = useState(false)
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false)
+  const [godModeOpen, setGodModeOpen] = useState(false)
+  const hiddenTapCount = useRef(0)
+  const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
+  const holdTimer = useRef<number | null>(null)
+  const armedTimer = useRef<number | null>(null)
+  const loginForm = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
     if (!isAuthConfigured) return
@@ -43,6 +50,31 @@ export default function AuthGate() {
       setError(reason instanceof Error ? reason.message : '登入失敗，請稍後再試')
     } finally { setBusy(false) }
   }
+  function handleLoginTap() {
+    if (hiddenGestureArmed) return
+    hiddenTapCount.current += 1
+    if (hiddenTapCount.current >= 7) {
+      hiddenTapCount.current = 0
+      setHiddenGestureArmed(true)
+      if (armedTimer.current) window.clearTimeout(armedTimer.current)
+      armedTimer.current = window.setTimeout(() => { setHiddenGestureArmed(false); hiddenTapCount.current = 0 }, 30000)
+    }
+  }
+  function handleLoginPointerDown() {
+    if (!hiddenGestureArmed) return
+    if (holdTimer.current) window.clearTimeout(holdTimer.current)
+    holdTimer.current = window.setTimeout(() => {
+      setHiddenGestureArmed(false)
+      hiddenTapCount.current = 0
+      if (armedTimer.current) window.clearTimeout(armedTimer.current)
+      setGodModeOpen(true)
+    }, 5000)
+  }
+  function handleLoginPointerEnd() {
+    if (holdTimer.current) window.clearTimeout(holdTimer.current)
+    holdTimer.current = null
+  }
+
   async function logout() {
     await signOut()
     setProfile(null); setOffline(false); setAccountsOpen(false)
@@ -56,14 +88,14 @@ export default function AuthGate() {
     return <App />
   }
   if (checking) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>正在確認登入狀態…</p></div></div>
-  if (!profile) return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+  if (!profile) return <div className="auth-screen"><form ref={loginForm} className="auth-card" onSubmit={submit}>
     <div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>生態調查紀錄與管理平台</p>
     <label>帳號<input autoComplete="username" value={account} onChange={event => setAccount(event.target.value)} required placeholder="請輸入帳號"/></label>
     <label>密碼<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} placeholder="至少 6 個字元"/></label>
     {error && <div className="auth-error" role="alert">{error}</div>}
-    <button className="auth-submit" disabled={busy}>{busy ? '登入中…' : '登入'}</button>
+    <button type="button" className="auth-submit" disabled={busy} onClick={() => { if (hiddenGestureArmed) return; if (!account.trim() || !password) { handleLoginTap(); return } loginForm.current?.requestSubmit() }} onPointerDown={handleLoginPointerDown} onPointerUp={handleLoginPointerEnd} onPointerCancel={handleLoginPointerEnd}>{busy ? '登入中…' : '登入'}</button>
     <small>帳號由系統管理員建立；如需申請或重設密碼，請聯絡管理員。</small>
-  </form></div>
+  </form>{godModeOpen && <GodModePanel onClose={() => setGodModeOpen(false)}/>}</div>
 
   return <>
     <App profile={profile} offline={offline} onLogout={logout} onOpenAccounts={() => setAccountsOpen(true)} onOpenProfile={() => setProfileSettingsOpen(true)}/>

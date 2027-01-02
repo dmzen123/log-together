@@ -47,7 +47,7 @@ export async function applyLocalDatabaseSchema(
     if (database.query) {
       const queueSchema = await database.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue'")
       const queueDefinition = String(queueSchema.values?.[0]?.sql ?? '')
-      if (queueDefinition && !queueDefinition.includes("'conflict'")) {
+      if (queueDefinition && (!queueDefinition.includes("'conflict'") || !queueDefinition.includes("'revoked'"))) {
         await database.execute('DROP INDEX IF EXISTS idx_sync_queue_status_date')
         await database.execute('DROP INDEX IF EXISTS idx_sync_queue_retry')
         await database.execute('ALTER TABLE sync_queue RENAME TO sync_queue_legacy')
@@ -60,7 +60,7 @@ export async function applyLocalDatabaseSchema(
           base_payload_json TEXT,
           idempotency_key TEXT NOT NULL UNIQUE,
           status TEXT NOT NULL DEFAULT 'pending'
-            CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict')),
+            CHECK (status IN ('pending', 'uploading', 'synced', 'failed', 'conflict', 'revoked')),
           attempt_count INTEGER NOT NULL DEFAULT 0,
           last_error TEXT,
           last_attempt_at TEXT,
@@ -75,6 +75,27 @@ export async function applyLocalDatabaseSchema(
         await database.execute('DROP TABLE sync_queue_legacy')
         await database.execute('CREATE INDEX IF NOT EXISTS idx_sync_queue_status_date ON sync_queue(status, created_at)')
         await database.execute('CREATE INDEX IF NOT EXISTS idx_sync_queue_retry ON sync_queue(status, next_attempt_at)')
+      }
+    }
+
+    // Persist cloud access revocation on existing local installations without dropping case data.
+    if (database.query) {
+      const projectColumns = await database.query('PRAGMA table_info(projects)')
+      const names = new Set((projectColumns.values ?? []).map(row => String(row.name)))
+      if (!names.has('access_revoked')) {
+        await database.execute('ALTER TABLE projects ADD COLUMN access_revoked INTEGER NOT NULL DEFAULT 0 CHECK (access_revoked IN (0, 1))')
+      }
+      if (!names.has('local_data_released')) {
+        await database.execute('ALTER TABLE projects ADD COLUMN local_data_released INTEGER NOT NULL DEFAULT 0 CHECK (local_data_released IN (0, 1))')
+      }
+    }
+
+    // Persist local GPS point release state without changing cloud track data.
+    if (database.query) {
+      const trackColumns = await database.query('PRAGMA table_info(gps_tracks)')
+      const names = new Set((trackColumns.values ?? []).map(row => String(row.name)))
+      if (!names.has('local_points_released')) {
+        await database.execute('ALTER TABLE gps_tracks ADD COLUMN local_points_released INTEGER NOT NULL DEFAULT 0 CHECK (local_points_released IN (0, 1))')
       }
     }
 

@@ -8,7 +8,7 @@
 - 密碼至少 6 個字元。
 - 同一帳號同一時間只允許一台手機登入；不同桌面瀏覽器不受手機裝置名額限制。
 - 已登入且曾完成授權的裝置，離線時仍可使用已下載的本機案件資料。
-- 每台裝置的本機資料會綁定首次登入帳號；在本機資料尚未具備多人權限隔離前，不允許另一個帳號在同一裝置直接讀取前一帳號的未同步資料。
+- 同一裝置可切換多個帳號；每個帳號使用獨立的本機 SQLite／IndexedDB 工作空間、登入快取與同步佇列。舊版資料保留給原帳號，不同帳號不可讀取彼此未同步資料。
 - 系統角色分為一般成員、區域管理員、系統管理員；區域管理員不等於系統管理員。
 - 案件另有獨立的案件角色：建立者（owner）、案件管理員（admin）、一般成員（member）；同一案件可有多位管理員。
 - 系統管理員才可建立、停用帳號、重設他人密碼及調整系統角色。
@@ -53,7 +53,7 @@ LOG TOGETHER 必須使用獨立的 Supabase 專案，不能共用出差排班系
 
 部署順序：
 1. 建立專用 Supabase 專案（Free 方案即可）。
-2. 依序在 SQL Editor 執行 `supabase/migrations/202612300001_account_auth.sql` 與 `supabase/migrations/202612300002_case_membership_rls.sql`。
+2. 依序在 SQL Editor 執行 `supabase/migrations/` 內所有 Migration，按檔名前方流水號由小到大執行（001 至 010），不可跳過中間版本。
 3. 部署 `manage-accounts` Edge Function。Supabase 會自動提供 `SUPABASE_URL`、
    `SUPABASE_ANON_KEY` 與 `SUPABASE_SERVICE_ROLE_KEY` 等平台保留環境變數；
    不要在 Secrets 頁面自行建立 `SUPABASE_*` 名稱，也不要把 service-role key 放進前端或 Git。
@@ -91,7 +91,7 @@ The local workspace now carries stable account identity fields instead of treati
 - Each case stores `creatorUserId` and case membership identities (`userId`, nickname snapshot, and `owner/admin/member` role).
 - Each observation stores `authorUserId`. Only that author can edit or delete the observation; a case owner or administrator does not gain permission to edit another person's record.
 - Existing local prototype data is assigned to the first authenticated account on the device. Legacy `local-user` and nickname-only demonstration members are converted to that account's owner identity; nickname strings never grant access.
-- The device-owner binding remains in place. A different account cannot open the same device workspace, preventing unsynchronized local observations from leaking across accounts.
+- Each account uses a separate local SQLite/IndexedDB workspace, auth cache, and sync queue on the same device. The legacy workspace remains assigned to its original owner; switching accounts never opens another account's unsynchronized observations.
 - Local case lists and history are filtered by authenticated membership. Case and zone management is limited to the creator or case administrators.
 - Case member UI and authenticated RPC client are implemented for cloud-backed cases. The action remains unavailable for local-only cases until a dedicated LOG TOGETHER Supabase project exists and that case has been synced. The local demonstration nickname prompt has been removed.
 
@@ -133,6 +133,6 @@ Cloud operations are explicit: users press **開始上傳同步** or **下載雲
 
 ### Cloud setup and remaining verification
 
-Migration `202612300003_sync_transport.sql` must be applied after account and case authorization migrations 001 and 002. It creates photo storage, GPS track/point tables, attendance and history tables, sync progress and idempotency records, plus RLS policies.
+Apply every SQL migration in `supabase/migrations/` in ascending filename order. In addition to the account, case-membership, and sync foundations (001–007), the latest migrations add the shared species catalog and its normalized unique-name index (008), manager-only attendance-gap warnings (009), and immediate approval-status enforcement across case and account-owned data (010).
 
-This code is not yet live against a real Supabase instance. The dedicated LOG TOGETHER Supabase project URL/key have not been provided, so live Auth, RLS, Storage upload/download, two-device conflict tests, and real interrupted-network resume tests remain blocked. Do not use the separate scheduling application's Supabase project. Android/browser CI validates compilation and the PostgreSQL migrations only; it does not replace those live acceptance tests.
+This code is not yet live against a real Supabase instance. The dedicated LOG TOGETHER Supabase project URL/key have not been provided, so live Auth, RLS, Storage upload/download, two-device conflict tests, and real interrupted-network resume tests remain blocked. Do not use the separate scheduling application's Supabase project. GitHub Actions validates TypeScript/Vite compilation and unit tests. SQL migrations and SQL regression scripts have not yet been executed against the dedicated Supabase database; they still require database-side verification.
