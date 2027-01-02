@@ -670,7 +670,7 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
     creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
     createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
   }
-  const records: SurveyRecord[] = changedObservationRows.map(o => ({
+  const records: SurveyRecord[] = observationRows.map(o => ({
     id: String(o.id), projectId: String(o.project_id), zoneId: String(o.zone_id),
     authorUserId: String(o.creator_user_id), authorNicknameSnapshot: String(o.creator_nickname_snapshot ?? ''),
     remoteId: String(o.id), syncStatus: 'synced', species: String(o.species_name_snapshot), count: Number(o.count_value ?? 1),
@@ -890,7 +890,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     members: memberRows.filter(member => member.project_id === p.id).map(member => String(obj(member.user_profiles).nickname ?? '')).filter(Boolean), creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
     createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
   }))
-  const records: SurveyRecord[] = observationRows.map(o => ({
+  const records: SurveyRecord[] = changedObservationRows.map(o => ({
     id: String(o.id), projectId: String(o.project_id), zoneId: String(o.zone_id),
     authorUserId: String(o.creator_user_id), authorNicknameSnapshot: String(o.creator_nickname_snapshot ?? ''),
     remoteId: String(o.id), syncStatus: 'synced', species: String(o.species_name_snapshot), count: Number(o.count_value ?? 1),
