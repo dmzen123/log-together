@@ -251,4 +251,8 @@
 
 /* Night theme Field Notes owl badge */
 .app-shell[data-theme="night"] .welcome-art{border-radius:50%;transform:none;background:#30483a;color:#dce8d8}
-.welcome-owl{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;flex:0 0 auto;}
+
+
+.app-shell[data-theme="night"] .welcome-art{gap:0;}
+.app-shell[data-theme="night"] .welcome-owl{display:block;width:94px;height:88px;flex:0 0 auto;object-fit:contain;}
+.app-shell[data-theme="night"] .welcome-art span{font-size:8px;line-height:1.25;letter-spacing:2px;text-align:center;font-weight:800;color:#e1eadb;}
