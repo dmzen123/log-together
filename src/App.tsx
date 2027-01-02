@@ -98,6 +98,23 @@ const xmlEscape = (value: string) => value.replace(/[&<>"']/g, char => {
 
 function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile }: { profile?: AccountProfile; offline?: boolean; onLogout?: () => void; onOpenAccounts?: () => void; onOpenProfile?: () => void } = {}) {
   const [data, setData] = useState<AppData>(() => createEmptyAppData())
+  const themeStorageKey = `log-together-theme:${profile?.userId ?? 'local'}`
+  const [themeMode, setThemeMode] = useState<'auto' | 'day' | 'night'>(() => {
+    try {
+      const saved = window.localStorage.getItem(`log-together-theme:${profile?.userId ?? 'local'}`)
+      return saved === 'day' || saved === 'night' ? saved : 'auto'
+    } catch { return 'auto' }
+  })
+  const [themeClock, setThemeClock] = useState(() => new Date())
+  const isNightTheme = themeMode === 'night' || (themeMode === 'auto' && (themeClock.getHours() >= 18 || themeClock.getHours() < 6))
+  useEffect(() => {
+    try { window.localStorage.setItem(themeStorageKey, themeMode) } catch { /* theme preference is optional */ }
+  }, [themeStorageKey, themeMode])
+  useEffect(() => {
+    const timer = window.setInterval(() => setThemeClock(new Date()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const cycleThemeMode = () => setThemeMode(current => current === 'auto' ? 'day' : current === 'day' ? 'night' : 'auto')
   const gpsRecordingTrackIdRef = useRef<string | null>(null)
   const recordGpsRequestRef = useRef(0)
   const gpsStartPendingRef = useRef(false)
@@ -2094,7 +2111,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   }
   const projectRecords = useMemo(() => records.filter(r => !r.deletedAt && r.projectId === selectedProjectId && r.zoneId === selectedZoneId).sort((a, b) => `${b.surveyDate} ${b.surveyTime}`.localeCompare(`${a.surveyDate} ${a.surveyTime}`)), [records, selectedProjectId, selectedZoneId])
 
-  return <><div className="app-shell">
+  return <><div className="app-shell" data-theme={isNightTheme ? 'night' : 'day'}>
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">✳</div><div><strong>LOG TOGETHER</strong><small>一起來記錄</small></div></div>
       <div className="side-caption">工作空間</div>
@@ -2102,7 +2119,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       <div className="sidebar-bottom"><span className="avatar">{profile?.nickname?.slice(0, 1) ?? '使'}</span><div className="profile"><strong>{profile?.nickname ?? '本機使用者'}</strong><small>{profile ? (profile.role === 'system_admin' ? '系統管理員' : profile.role === 'administrative_admin' ? '行政管理員' : '一般成員') + (offline ? ' · 離線使用' : ' · 已登入') : '本機資料模式'}</small></div>{profile && <button className="role-toggle" title={!dataReady || syncRunning || syncDownloadRunning ? "資料載入或同步完成後才能登出" : "登出帳號"} disabled={!dataReady || syncRunning || syncDownloadRunning} onClick={() => { if (dataReady && !syncRunningRef.current && !downloadRunningRef.current) onLogout?.() }}>登出</button>}</div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="breadcrumb">LOG TOGETHER <span>/</span> {page === 'zones' ? '案件分區' : page === 'records' ? '調查紀錄' : nav.find(n => n.id === page)?.label}</div><div className="top-actions"><span className="prototype-tag">{profile ? (offline ? '離線使用' : '帳號登入模式') : '本機資料測試版'}</span>{profile && <><span className="account-name-label">{profile.nickname}</span><button className="top-account-button" onClick={onOpenProfile}>帳號設定</button><button className="top-account-button" title={!dataReady || syncRunning || syncDownloadRunning ? "資料載入或同步完成後才能登出" : "登出帳號"} disabled={!dataReady || syncRunning || syncDownloadRunning} onClick={() => { if (dataReady && !syncRunningRef.current && !downloadRunningRef.current) onLogout?.() }}>登出</button></>}<span className="today-label">{today}</span></div></header>
+      <header className="topbar"><div className="breadcrumb">LOG TOGETHER <span>/</span> {page === 'zones' ? '案件分區' : page === 'records' ? '調查紀錄' : nav.find(n => n.id === page)?.label}</div><div className="top-actions"><button className="theme-toggle" onClick={cycleThemeMode} title={themeMode === 'auto' ? '目前自動依時間切換；點擊切換白天模式' : themeMode === 'day' ? '目前白天模式；點擊切換夜間模式' : '目前夜間模式；點擊恢復自動切換'} aria-label="切換日夜模式">{themeMode === 'auto' ? (isNightTheme ? '🌙 自動' : '☀️ 自動') : themeMode === 'day' ? '☀️ 白天' : '🌙 夜間'}</button><span className="prototype-tag">{profile ? (offline ? '離線使用' : '帳號登入模式') : '本機資料測試版'}</span>{profile && <><span className="account-name-label">{profile.nickname}</span><button className="top-account-button" onClick={onOpenProfile}>帳號設定</button><button className="top-account-button" title={!dataReady || syncRunning || syncDownloadRunning ? "資料載入或同步完成後才能登出" : "登出帳號"} disabled={!dataReady || syncRunning || syncDownloadRunning} onClick={() => { if (dataReady && !syncRunningRef.current && !downloadRunningRef.current) onLogout?.() }}>登出</button></>}<span className="today-label">{today}</span></div></header>
       {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
       <div className="page-content">
         {page === 'home' && <>
