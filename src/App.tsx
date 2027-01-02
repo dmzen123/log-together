@@ -436,9 +436,20 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const startFullSync = async () => {
     if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法執行同步'); return }
     if (syncRunningRef.current || downloadRunningRef.current) return
+    const queueBefore = await listSyncQueue()
     const uploadResult = await startManualSync()
     if (!uploadResult) return
-    const downloaded = await downloadCloudData()
+    const queueAfter = await listSyncQueue()
+    const afterById = new Map(queueAfter.map(item => [item.id, item]))
+    const justSynced = queueBefore.filter(item => item.status !== 'synced' && afterById.get(item.id)?.status === 'synced')
+    const uploadedSummary: string[] = []
+    for (const [entityType, label] of [['project', '案件'], ['observation', '物種紀錄']] as const) {
+      for (const [operation, verb] of [['create', '新增'], ['update', '更新'], ['delete', '刪除']] as const) {
+        const count = justSynced.filter(item => item.entityType === entityType && item.operation === operation).length
+        if (count) uploadedSummary.push(`${verb}${label} ${count} ${entityType === 'project' ? '個' : '筆'}`)
+      }
+    }
+    const downloaded = await downloadCloudData(uploadedSummary)
     if (downloaded && uploadResult.failed > 0) {
       setNotice(`雲端資料已下載，但仍有 ${uploadResult.failed} 筆上傳失敗；請查看下方失敗項目，修正後再同步。`)
     }
@@ -464,7 +475,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setNotice(resolution === 'local' ? '已保留本機欄位，並排入重新同步。' : '已採用雲端欄位，本機資料已更新。')
     } catch (error) { setNotice(error instanceof Error ? error.message : '處理同步衝突失敗') }
   }
-  const downloadCloudData = async () => {
+  const downloadCloudData = async (uploadedSummary: string[] = []) => {
     if (!profile || offline) { setNotice('目前離線或尚未登入雲端，無法下載資料'); return }
     if (downloadRunningRef.current || syncRunningRef.current) return
     downloadResumeRef.current = true
@@ -565,7 +576,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       }).length
       const addedAttendance = remote.attendanceEvents.filter(event => !data.attendanceEvents.some(local => local.id === event.id)).length
       const addedPhotos = remote.photos.length
-      const changes: string[] = []
+      const changes: string[] = [...uploadedSummary]
       if (addedProjects) changes.push(`新增案件 ${addedProjects} 個`)
       if (addedRecords) changes.push(`新增物種紀錄 ${addedRecords} 筆`)
       if (updatedRecords) changes.push(`更新物種紀錄 ${updatedRecords} 筆`)
