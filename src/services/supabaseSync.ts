@@ -616,23 +616,24 @@ async function downloadPhoto(row: JsonRow): Promise<ObservationPhoto> {
   }
   return { id: String(row.id), observationId: String(row.observation_id), localUri, mimeType: String(row.mime_type ?? 'image/jpeg'), fileSizeBytes: Number(row.file_size_bytes ?? 0), createdAt: String(row.created_at) }
 }
-async function downloadTrackPoints(trackId: string): Promise<number> {
-  let pointCount = 0
-  let after = -1
-  while (true) {
-    const batch = await rows('/rest/v1/gps_track_points?track_id=eq.' + encodeURIComponent(trackId) + '&sequence_no=gt.' + after + '&select=*&order=sequence_no.asc&limit=1000')
+async function downloadTrackPoints(trackId: string, existingPointIds: ReadonlySet<string> = new Set()): Promise<number> {
+  // Read only the cloud point IDs first. Existing local points are never fetched again.
+  const remoteIds = await allRows('/rest/v1/gps_track_points?track_id=eq.' + encodeURIComponent(trackId) + '&select=id&order=sequence_no.asc')
+  const missingIds = remoteIds.map(row => String(row.id)).filter(id => !existingPointIds.has(id))
+  let downloadedCount = 0
+  for (let offset = 0; offset < missingIds.length; offset += 100) {
+    const filter = encodeURIComponent('(' + missingIds.slice(offset, offset + 100).join(',') + ')')
+    const batch = await allRows('/rest/v1/gps_track_points?track_id=eq.' + encodeURIComponent(trackId) + '&id=in.' + filter + '&select=*&order=sequence_no.asc')
     const mapped: GpsTrackPoint[] = batch.map(p => ({
       id: String(p.id), trackId: String(p.track_id), sequenceNo: Number(p.sequence_no), recordedAt: String(p.recorded_at),
       latitude: Number(p.latitude), longitude: Number(p.longitude),
       altitudeM: p.altitude_m === null ? null : Number(p.altitude_m), accuracyM: p.accuracy_m === null ? null : Number(p.accuracy_m),
       speedMps: p.speed_mps === null ? null : Number(p.speed_mps), headingDegrees: p.heading_degrees === null ? null : Number(p.heading_degrees),
     }))
-    await appendGpsTrackPoints(mapped, { enqueueSync: false, allowExisting: true })
-    pointCount += mapped.length
-    if (batch.length < 1000) break
-    after = Number(batch[batch.length - 1].sequence_no)
+    if (mapped.length) await appendGpsTrackPoints(mapped, { enqueueSync: false, allowExisting: false })
+    downloadedCount += mapped.length
   }
-  return pointCount
+  return downloadedCount
 }
 export type RemoteProjectData = {
   project: Project
@@ -844,7 +845,7 @@ export async function downloadSupabaseTrack(trackId: string): Promise<{ track: G
   return { track, pointCount }
 }
 
-export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = []): Promise<RemoteWorkspace> {
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}): Promise<RemoteWorkspace> {
   const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
@@ -907,12 +908,17 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     before: obj(row.before_json) as unknown as RecordHistory['before'],
     after: obj(row.after_json) as unknown as RecordHistory['after'],
   }))
+  const existingPhotoIdSet = new Set(existingPhotoIds)
+  const missingPhotoRows = photoRows.filter(row => !existingPhotoIdSet.has(String(row.id)))
   const photos: ObservationPhoto[] = []
-  for (let index = 0; index < photoRows.length; index += 5) {
-    photos.push(...await Promise.all(photoRows.slice(index, index + 5).map(downloadPhoto)))
+  for (let index = 0; index < missingPhotoRows.length; index += 5) {
+    photos.push(...await Promise.all(missingPhotoRows.slice(index, index + 5).map(downloadPhoto)))
   }
   let gpsPointCount = 0
-  for (const track of trackRows) gpsPointCount += await downloadTrackPoints(String(track.id))
+  for (const track of trackRows) {
+    const existingIds = new Set(existingGpsPointIdsByTrack[String(track.id)] ?? [])
+    gpsPointCount += await downloadTrackPoints(String(track.id), existingIds)
+  }
   const speciesCatalog: SpeciesCatalogEntry[] = speciesRows.map(row => ({
     id: String(row.id), commonName: String(row.common_name), scientificName: String(row.scientific_name ?? ''),
     kingdom: String(row.kingdom ?? ''), phylum: String(row.phylum ?? ''), className: String(row.class_name ?? ''),
