@@ -15,3 +15,14 @@ drop policy if exists observations_select_members on public.observations;
 create policy observations_select_members on public.observations
 for select to authenticated
 using (public.is_project_member(project_id) or public.is_platform_admin());
+
+-- Include the related case structure in platform-admin workspace reads.
+drop policy if exists zones_select_members on public.zones;
+create policy zones_select_members on public.zones
+for select to authenticated
+using (public.is_project_member(project_id) or public.is_platform_admin());
+
+drop policy if exists project_members_select_members on public.project_members;
+create policy project_members_select_members on public.project_members
+for select to authenticated
+using (public.is_project_member(project_id) or public.is_platform_admin());
