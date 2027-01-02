@@ -19,7 +19,7 @@ export default function AuthGate() {
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false)
   const [godModeOpen, setGodModeOpen] = useState(false)
-  const [hiddenTapCount, setHiddenTapCount] = useState(0)
+  const [, setHiddenTapCount] = useState(0)
   const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
   const holdTimer = useRef<number | null>(null)
   const armedTimer = useRef<number | null>(null)
