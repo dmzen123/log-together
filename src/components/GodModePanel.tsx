@@ -81,7 +81,7 @@ export default function GodModePanel({ onClose }: Props) {
   }
   async function confirmRotation() {
     await run(async () => {
-      await godModeAction(token,'rotate-confirm',{rotationId})
+      await godModeAction(token, token ? 'rotate-confirm' : 'initialize-confirm',{rotationId})
       setGenerated(''); setRotationId(''); setToken(''); setMessage('憑證已更換，請使用新憑證重新登入')
     })
   }
@@ -95,15 +95,20 @@ export default function GodModePanel({ onClose }: Props) {
       <header><div><span>RECOVERY CONTROL</span><h2>上帝模式</h2><p>最高權限管理與帳號救援</p></div><button onClick={onClose} aria-label="關閉">×</button></header>
       {error && <div className="account-message error" role="alert">{error}</div>}
       {message && <div className="account-message">{message}</div>}
-      {!token && !generated && <>
-        <div className="account-create">
-          <h3>獨立憑證驗證</h3>
-          <label className="god-label">上帝模式憑證<input type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder="輸入獨立憑證"/></label>
-          <button className="auth-submit" disabled={busy || !credential.trim()} onClick={login}>驗證並進入</button>
-          <p className="god-help">憑證與一般登入密碼分開；連續錯誤 5 次將暫時鎖定 15 分鐘。</p>
-        </div>
-        <button className="god-secondary" disabled={busy} onClick={initialize}>首次初始化（僅限指定系統管理員）</button>
-      </>}
+      {!token && !generated && initialized === true && <div className="account-create">
+        <h3>獨立憑證驗證</h3>
+        <label className="god-label">上帝模式憑證<input type="password" autoComplete="off" value={credential} onChange={e=>setCredential(e.target.value)} placeholder="輸入獨立憑證"/></label>
+        <button className="auth-submit" disabled={busy || !credential.trim()} onClick={login}>驗證並進入</button>
+        <p className="god-help">憑證與一般登入密碼分開；連續錯誤 5 次將暫時鎖定 15 分鐘。</p>
+      </div>}
+      {initialized === false && !token && !generated && <div className="account-create">
+        <h3>首次初始化</h3>
+        <p>請以指定的系統管理員帳號登入後建立獨立憑證。這只會執行一次。</p>
+        <label className="god-label">管理員帳號<input autoComplete="username" value={bootstrap.account} onChange={e=>setBootstrap(v=>({...v,account:e.target.value}))} placeholder="jack90179"/></label>
+        <label className="god-label">管理員密碼<input type="password" autoComplete="current-password" value={bootstrap.password} onChange={e=>setBootstrap(v=>({...v,password:e.target.value}))}/></label>
+        <button className="auth-submit" disabled={busy || !bootstrap.account.trim() || bootstrap.password.length<6} onClick={initialize}>驗證身分並初始化</button>
+      </div>}
+      {initialized === null && <p>正在確認上帝模式設定…</p>}
       {generated && <>
         <div className="account-create">
           <h3>{rotationId ? '新憑證' : '首次建立的上帝模式憑證'}</h3>
