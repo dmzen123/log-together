@@ -1,0 +1,96 @@
+create table if not exists public.activity_sequence_audit_events (
+  item_id uuid primary key,
+  user_id uuid not null,
+  item_type text not null check (item_type in ('observation', 'attendance')),
+  item_label text not null,
+  recorded_at timestamptz not null,
+  device_id text not null,
+  device_sequence_no bigint not null,
+  deleted_at timestamptz,
+  captured_at timestamptz not null default now(),
+  unique (item_type, item_id)
+);
+create index if not exists activity_sequence_audit_device_order_idx
+  on public.activity_sequence_audit_events (device_id, device_sequence_no);
+revoke all on public.activity_sequence_audit_events from public, anon, authenticated;
+
+create or replace function public.capture_observation_sequence_audit()
+returns trigger language plpgsql security definer set search_path = public
+as $capture_observation$
+begin
+  if new.device_id is not null and new.device_sequence_no is not null then
+    insert into public.activity_sequence_audit_events (
+      item_id, user_id, item_type, item_label, recorded_at,
+      device_id, device_sequence_no, deleted_at
+    ) values (
+      new.id, new.creator_user_id, 'observation', new.species_name_snapshot,
+      new.observed_at, new.device_id, new.device_sequence_no, new.deleted_at
+    )
+    on conflict (item_id) do update
+      set item_label = excluded.item_label,
+          deleted_at = coalesce(excluded.deleted_at, public.activity_sequence_audit_events.deleted_at);
+  end if;
+  return new;
+end;
+$capture_observation$;
+
+create or replace function public.capture_attendance_sequence_audit()
+returns trigger language plpgsql security definer set search_path = public
+as $capture_attendance$
+begin
+  if new.device_id is not null and new.device_sequence_no is not null then
+    insert into public.activity_sequence_audit_events (
+      item_id, user_id, item_type, item_label, recorded_at,
+      device_id, device_sequence_no
+    ) values (
+      new.id, new.user_id, 'attendance',
+      case when new.event_type = 'clock_in' then '上班打卡' else '下班打卡' end,
+      new.recorded_at, new.device_id, new.device_sequence_no
+    )
+    on conflict (item_id) do nothing;
+  end if;
+  return new;
+end;
+$capture_attendance$;
+
+drop trigger if exists observations_capture_sequence_audit on public.observations;
+create trigger observations_capture_sequence_audit
+after insert or update of deleted_at, species_name_snapshot on public.observations
+for each row execute function public.capture_observation_sequence_audit();
+
+drop trigger if exists attendance_events_capture_sequence_audit on public.attendance_events;
+create trigger attendance_events_capture_sequence_audit
+after insert on public.attendance_events
+for each row execute function public.capture_attendance_sequence_audit();
+
+drop function if exists public.list_activity_sequence_audit(date, date, uuid);
+create function public.list_activity_sequence_audit(
+  p_start_date date default null, p_end_date date default null, p_user_id uuid default null
+)
+returns table (
+  item_id uuid, user_id uuid, account_name text, nickname text,
+  item_type text, item_label text, recorded_at timestamptz,
+  device_id text, device_sequence_no bigint, deleted_at timestamptz
+)
+language plpgsql stable security definer set search_path = public
+as $audit$
+begin
+  if auth.uid() is null or not public.is_platform_admin() then
+    raise exception 'Only approved platform administrators may view activity sequence audit' using errcode = '42501';
+  end if;
+  return query
+  select audit.item_id, audit.user_id, up.account_name, up.nickname,
+         audit.item_type,
+         case when audit.deleted_at is not null and audit.item_type = 'observation'
+              then audit.item_label || '（已刪除）' else audit.item_label end,
+         audit.recorded_at, audit.device_id, audit.device_sequence_no, audit.deleted_at
+  from public.activity_sequence_audit_events audit
+  join public.user_profiles up on up.user_id = audit.user_id
+  where (p_user_id is null or audit.user_id = p_user_id)
+    and (p_start_date is null or (audit.recorded_at at time zone 'Asia/Taipei')::date >= p_start_date)
+    and (p_end_date is null or (audit.recorded_at at time zone 'Asia/Taipei')::date <= p_end_date)
+  order by audit.device_id, audit.device_sequence_no;
+end;
+$audit$;
+revoke all on function public.list_activity_sequence_audit(date, date, uuid) from public, anon;
+grant execute on function public.list_activity_sequence_audit(date, date, uuid) to authenticated;
