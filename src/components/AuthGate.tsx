@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, PointerEvent } from 'react'
+import type { FormEvent } from 'react'
 import App from '../App'
 import { isAuthConfigured, isAuthPartiallyConfigured, restoreSession, signIn, signOut } from '../services/auth'
 import type { AccountProfile } from '../services/auth'
