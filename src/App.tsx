@@ -488,8 +488,30 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const latestSyncQueue = await listSyncQueue()
       const pendingKeys = new Set(latestSyncQueue.filter(item => item.status !== 'synced').map(item => item.entityType + ':' + item.entityId))
       const purgedRecordIds = new Set(remote.purgedObservationIds)
-      skipNextSyncQueueSaveRef.current = true
-      setData(current => {
+      const localProjectsById = new Map(data.projects.map(project => [project.id, project]))
+      const localRecordsById = new Map(data.records.map(record => [record.id, record]))
+      const localTracksById = new Map(data.gpsTracks.map(track => [track.id, track]))
+      const hasCloudChanges = remote.projects.some(project => {
+        const local = localProjectsById.get(project.id)
+        return !local || local.name !== project.name || local.startDate !== project.startDate || local.endDate !== project.endDate
+          || local.description !== project.description || local.status !== project.status
+          || JSON.stringify(local.zones) !== JSON.stringify(project.zones)
+          || JSON.stringify(local.memberAccounts ?? []) !== JSON.stringify(project.memberAccounts ?? [])
+      }) || remote.records.some(record => {
+        const local = localRecordsById.get(record.id)
+        return !local || local.updatedAt !== record.updatedAt || local.deletedAt !== record.deletedAt
+      }) || remote.gpsTracks.some(track => {
+        const local = localTracksById.get(track.id)
+        return !local || local.updatedAt !== track.updatedAt || local.deletedAt !== track.deletedAt
+      }) || remote.attendanceEvents.some(event => !data.attendanceEvents.some(local => local.id === event.id))
+        || remote.photos.length > 0
+        || remote.recordHistory.some(item => !data.recordHistory.some(local => local.id === item.id))
+        || remote.speciesCatalog.some(entry => !data.speciesCatalog.some(local => local.id === entry.id && local.updatedAt === entry.updatedAt))
+        || remote.purgedObservationIds.some(id => data.records.some(record => record.id === id))
+        || data.projects.some(project => !project.accessRevoked && (!!project.remoteId || project.syncStatus === 'synced') && !remote.projects.some(cloud => cloud.id === project.id))
+      if (hasCloudChanges) {
+        skipNextSyncQueueSaveRef.current = true
+        setData(current => {
         const remoteProjects = new Map(remote.projects.map(item => [item.id, item]))
         const projects = current.projects.map(local => {
           const cloud = remoteProjects.get(local.id)
@@ -525,7 +547,8 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         for (const cloud of remote.photos) if (!photos.some(local => local.id === cloud.id)) photos.push(cloud)
         const recordHistory = mergeByIdPreservingLocal(current.recordHistory.filter(item => !releasedRecordIds.has(item.recordId)), remote.recordHistory)
         return { ...current, projects, records, gpsTracks, attendanceEvents, photos, recordHistory, speciesCatalog: remote.speciesCatalog.length ? remote.speciesCatalog : current.speciesCatalog }
-      })
+        })
+      }
       const downloadedPointCounts = await loadGpsTrackPointCounts()
       gpsPointCountsRef.current = downloadedPointCounts
       setGpsPointCounts(downloadedPointCounts)
