@@ -165,6 +165,7 @@ function observationRow(r: SurveyRecord, userId: string): JsonRow {
     latitude: r.latitude ?? null, longitude: r.longitude ?? null, gps_accuracy_m: r.gpsAccuracyM ?? null,
     altitude_m: r.altitudeM ?? null, altitude_range: r.altitudeRange ?? null, direction: r.direction ?? null,
     habitat_value: r.habitat, behavior_value: r.behavior, notes: r.notes,
+    device_id: r.deviceId ?? null, device_sequence_no: r.deviceSequenceNo ?? null,
     created_at: r.createdAt, updated_at: r.updatedAt, deleted_at: r.deletedAt ?? null,
   }
 }
@@ -195,14 +196,14 @@ function canonical(entityType: SyncQueueItem['entityType'], value: JsonRow, remo
       gpsAccuracyM: value.gps_accuracy_m ?? null, altitudeM: value.altitude_m ?? null, altitudeRange: value.altitude_range ?? '',
       direction: value.direction ?? '', surveyDate: dateTime.surveyDate, surveyTime: dateTime.surveyTime,
       habitat: value.habitat_value ?? '', behavior: value.behavior_value ?? '', notes: value.notes ?? '',
-      createdAt: value.created_at, deletedAt: value.deleted_at ?? undefined,
+      createdAt: value.created_at, deviceId: value.device_id ?? undefined, deviceSequenceNo: value.device_sequence_no === null || value.device_sequence_no === undefined ? undefined : Number(value.device_sequence_no), deletedAt: value.deleted_at ?? undefined,
     } : {
       id: value.id, projectId: value.projectId, zoneId: value.zoneId,
       authorUserId: value.authorUserId, authorNicknameSnapshot: value.authorNicknameSnapshot ?? '',
       species: value.species, count: value.count, latitude: value.latitude ?? null, longitude: value.longitude ?? null,
       gpsAccuracyM: value.gpsAccuracyM ?? null, altitudeM: value.altitudeM ?? null, altitudeRange: value.altitudeRange ?? '', direction: value.direction ?? '',
       surveyDate: dateTime.surveyDate, surveyTime: dateTime.surveyTime, habitat: value.habitat ?? '',
-      behavior: value.behavior ?? '', notes: value.notes ?? '', createdAt: value.createdAt, deletedAt: value.deletedAt,
+      behavior: value.behavior ?? '', notes: value.notes ?? '', createdAt: value.createdAt, deviceId: value.deviceId, deviceSequenceNo: value.deviceSequenceNo, deletedAt: value.deletedAt,
     }
   }
   if (entityType === 'gps_track') return remote ? {
@@ -447,7 +448,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         case 'photo':
           await pushPhoto(p); break
         case 'attendance_event':
-          await upsert('attendance_events', { id: item.entityId, user_id: userId, event_type: p.eventType, recorded_at: p.recordedAt, latitude: p.latitude ?? null, longitude: p.longitude ?? null, accuracy_m: p.accuracyM ?? null, created_at: p.recordedAt }); break
+          await upsert('attendance_events', { id: item.entityId, user_id: userId, event_type: p.eventType, recorded_at: p.recordedAt, latitude: p.latitude ?? null, longitude: p.longitude ?? null, accuracy_m: p.accuracyM ?? null, device_id: p.deviceId ?? null, device_sequence_no: p.deviceSequenceNo ?? null, created_at: p.recordedAt }); break
         case 'observation_history':
           await upsert('observation_history', { id: item.entityId, observation_id: p.recordId, changed_at: p.changedAt, before_json: p.before, after_json: p.after, editor_user_id: userId }); break
       }
@@ -556,6 +557,52 @@ export type AdminAttendanceEvent = {
 }
 
 /** Reads the complete attendance history through the sysadmin-only RPC. */
+export type AdminActivitySequenceItem = {
+  item_id: string
+  user_id: string
+  account_name: string
+  nickname: string
+  item_type: 'observation' | 'attendance'
+  item_label: string
+  recorded_at: string
+  device_id: string | null
+  device_sequence_no: number | null
+}
+
+/** Cross-account sequence audit is restricted by the database to platform administrators. */
+export async function fetchActivitySequenceAudit(startDate = '', endDate = '', userId = ''): Promise<AdminActivitySequenceItem[]> {
+  const response = await api('/rest/v1/rpc/list_activity_sequence_audit', {
+    method: 'POST',
+    body: JSON.stringify({ p_start_date: startDate || null, p_end_date: endDate || null, p_user_id: userId || null }),
+  })
+  return await response.json() as AdminActivitySequenceItem[]
+}
+
+export async function deleteCloudAttendanceEvents(startDate: string, endDate: string): Promise<number> {
+  if (!startDate || !endDate || startDate > endDate) throw new Error('請選擇有效的開始與結束日期')
+  const response = await api('/rest/v1/rpc/delete_attendance_events_by_date', {
+    method: 'POST',
+    body: JSON.stringify({ p_start_date: startDate, p_end_date: endDate }),
+  })
+  const result = await response.json() as { deleted_count?: number } | number
+  return typeof result === 'number' ? result : Number(result.deleted_count ?? 0)
+}
+
+export async function verifyAttendanceEventsCloudBackup(events: AttendanceEvent[], queue: SyncQueueItem[]): Promise<{ safeIds: string[]; blockedCount: number }> {
+  const eligible = events.filter(event => event.syncStatus === 'synced')
+  const queued = new Set(queue.filter(item => item.entityType === 'attendance_event' && item.status !== 'synced').map(item => item.entityId))
+  const safeCandidates = eligible.filter(event => !queued.has(event.id))
+  const safeIds: string[] = []
+  for (let offset = 0; offset < safeCandidates.length; offset += 100) {
+    const ids = safeCandidates.slice(offset, offset + 100).map(event => event.id)
+    const filter = encodeURIComponent('(' + ids.join(',') + ')')
+    const cloudRows = await rows('/rest/v1/attendance_events?id=in.' + filter + '&select=id')
+    const cloudIds = new Set(cloudRows.map(row => String(row.id)))
+    safeIds.push(...ids.filter(id => cloudIds.has(id)))
+  }
+  return { safeIds, blockedCount: events.length - safeIds.length }
+}
+
 export async function fetchAllAttendanceEvents(startDate = '', endDate = '', userId = ''): Promise<AdminAttendanceEvent[]> {
   const result: AdminAttendanceEvent[] = []
   let offset = 0
@@ -678,7 +725,7 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
     gpsAccuracyM: o.gps_accuracy_m === null ? null : Number(o.gps_accuracy_m), altitudeM: o.altitude_m === null ? null : Number(o.altitude_m),
     altitudeRange: String(o.altitude_range ?? ''), direction: String(o.direction ?? ''), ...fromObservedAt(o.observed_at),
     habitat: String(o.habitat_value ?? ''), behavior: String(o.behavior_value ?? ''), notes: String(o.notes ?? ''),
-    createdAt: String(o.created_at), updatedAt: String(o.updated_at), deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
+    createdAt: String(o.created_at), updatedAt: String(o.updated_at), deviceId: o.device_id ? String(o.device_id) : undefined, deviceSequenceNo: o.device_sequence_no === null || o.device_sequence_no === undefined ? undefined : Number(o.device_sequence_no), deletedAt: o.deleted_at ? String(o.deleted_at) : undefined,
   }))
   const photos: ObservationPhoto[] = []
   for (let index = 0; index < photoRows.length; index += 5) {
@@ -845,7 +892,7 @@ export async function downloadSupabaseTrack(trackId: string): Promise<{ track: G
   return { track, pointCount }
 }
 
-export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}, existingRecordVersionsById: Record<string, { updatedAt: string; deletedAt?: string }> = {}): Promise<RemoteWorkspace> {
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}, existingRecordVersionsById: Record<string, { updatedAt: string; deletedAt?: string }> = {}, excludedAttendanceIds: string[] = []): Promise<RemoteWorkspace> {
   const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
@@ -855,7 +902,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
     allRows('/rest/v1/observations?select=id,updated_at,deleted_at,project_id&order=observed_at.asc,id.asc' + exclusion),
     allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc' + trackExclusion),
-    allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
+    allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc' + attendanceExclusion),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
     allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
     api('/rest/v1/rpc/list_purged_observations', { method: 'POST', body: JSON.stringify({ p_project_ids: null }) }).then(response => response.json() as Promise<JsonRow[]>),
@@ -915,7 +962,7 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
       gpsTracks: [...localWorkspace.gpsTracks, ...newRemoteTracks],
     }, { preserveGpsPoints: true, skipSyncQueue: true })
   }
-  const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
+  const attendanceEvents: AttendanceEvent[] = attendanceRows.map(a => ({ id: String(a.id), deviceId: a.device_id ? String(a.device_id) : undefined, deviceSequenceNo: a.device_sequence_no === null || a.device_sequence_no === undefined ? undefined : Number(a.device_sequence_no), eventType: a.event_type as AttendanceEvent['eventType'], recordedAt: String(a.recorded_at), latitude: a.latitude === null ? null : Number(a.latitude), longitude: a.longitude === null ? null : Number(a.longitude), accuracyM: a.accuracy_m === null ? null : Number(a.accuracy_m), syncStatus: 'synced' }))
   const recordHistory: RecordHistory[] = historyRows.map(row => ({
     id: String(row.id), recordId: String(row.observation_id), changedAt: String(row.changed_at),
     before: obj(row.before_json) as unknown as RecordHistory['before'],
