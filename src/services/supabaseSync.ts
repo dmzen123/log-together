@@ -329,12 +329,26 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
       if (authenticatedUserId !== userId) {
         throw new Error('同步登入身分不一致：目前工作階段與工作區帳號不同。為保護案件資料，已停止同步；請登出後重新以原帳號登入。')
       }
+      const originalPayload = obj(item.payload)
+      if (item.entityType === 'observation' && originalPayload.deviceId && originalPayload.deviceSequenceNo) {
+        await api('/rest/v1/rpc/record_activity_sequence_audit', {
+          method: 'POST',
+          body: JSON.stringify({
+            p_item_id: item.entityId,
+            p_item_type: 'observation',
+            p_item_label: String(originalPayload.species ?? '物種紀錄'),
+            p_recorded_at: isoDateTime(String(originalPayload.surveyDate ?? ''), String(originalPayload.surveyTime ?? '')),
+            p_device_id: String(originalPayload.deviceId),
+            p_device_sequence_no: Number(originalPayload.deviceSequenceNo),
+            p_deleted_at: originalPayload.deletedAt ?? null,
+          }),
+        })
+      }
       if (item.entityType === 'observation' && await isPurgedObservation(item.entityId)) {
         await rememberApplied(item, userId)
         return { status: 'accepted' }
       }
       if (await wasAlreadyApplied(item, userId)) return { status: 'accepted' }
-      const originalPayload = obj(item.payload)
       // A project update/delete by a former member must never be treated as a
       // successful no-op: PostgREST can return an empty response under RLS.
       if (item.entityType === 'project' && item.operation !== 'create') {
