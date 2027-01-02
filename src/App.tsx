@@ -584,12 +584,26 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       }).length
       const addedAttendance = remote.attendanceEvents.filter(event => !data.attendanceEvents.some(local => local.id === event.id)).length
       const addedPhotos = remote.photos.length
+      const addedTracks = remote.gpsTracks.filter(track => !localTracksById.has(track.id)).length
+      const updatedTracks = remote.gpsTracks.filter(track => {
+        const local = localTracksById.get(track.id)
+        return !!local && local.updatedAt !== track.updatedAt
+      }).length
+      const purgedRecords = remote.purgedObservationIds.filter(id => localRecordById.has(id)).length
+      const addedHistory = remote.recordHistory.filter(item => !data.recordHistory.some(local => local.id === item.id)).length
+      const addedCatalogEntries = remote.speciesCatalog.filter(entry => !data.speciesCatalog.some(local => local.id === entry.id)).length
+      const updatedCatalogEntries = remote.speciesCatalog.filter(entry => data.speciesCatalog.some(local => local.id === entry.id && local.updatedAt !== entry.updatedAt)).length
       const changes: string[] = [...uploadedSummary]
       if (addedProjects) changes.push(`新增案件 ${addedProjects} 個`)
       if (updatedProjects) changes.push(`更新案件 ${updatedProjects} 個`)
       if (addedRecords) changes.push(`新增物種紀錄 ${addedRecords} 筆`)
       if (updatedRecords) changes.push(`更新物種紀錄 ${updatedRecords} 筆`)
-      if (newlyDeletedRecords) changes.push(`刪除物種紀錄 ${newlyDeletedRecords} 筆`)
+      if (newlyDeletedRecords + purgedRecords) changes.push(`刪除物種紀錄 ${newlyDeletedRecords + purgedRecords} 筆`)
+      if (addedTracks) changes.push(`新增 GPS 軌跡 ${addedTracks} 條`)
+      if (updatedTracks) changes.push(`更新 GPS 軌跡 ${updatedTracks} 條`)
+      if (addedHistory) changes.push(`新增修改歷史 ${addedHistory} 筆`)
+      if (addedCatalogEntries) changes.push(`新增物種名錄 ${addedCatalogEntries} 項`)
+      if (updatedCatalogEntries) changes.push(`更新物種名錄 ${updatedCatalogEntries} 項`)
       if (addedPhotos) changes.push(`新增照片 ${addedPhotos} 張`)
       if (remote.gpsPointCount) changes.push(`新增 GPS 座標 ${remote.gpsPointCount} 個`)
       if (addedAttendance) changes.push(`新增打卡紀錄 ${addedAttendance} 筆`)
