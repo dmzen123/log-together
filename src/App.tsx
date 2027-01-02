@@ -493,6 +493,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         releasedTrackIds,
         data.photos.map(photo => photo.id),
         existingGpsPointIdsByTrack,
+        Object.fromEntries(data.records.map(record => [record.id, record.updatedAt])),
       )
       // Refresh the durable queue after upload so the download merge protects the
       // exact set of local changes that are still pending or failed.
