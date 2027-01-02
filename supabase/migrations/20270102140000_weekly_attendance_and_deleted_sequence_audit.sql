@@ -80,7 +80,7 @@ returns integer
 language plpgsql
 security definer
 set search_path = public
-as $
+as $weekly_check$
 declare
   v_week_start date := (date_trunc('week', now() at time zone 'Asia/Taipei')::date - 7);
   v_week_end date := (date_trunc('week', now() at time zone 'Asia/Taipei')::date - 1);
@@ -106,7 +106,7 @@ begin
   get diagnostics v_count = row_count;
   return v_count;
 end;
-$;
+$weekly_check$;
 revoke all on function public.run_weekly_attendance_gap_check() from public, anon, authenticated;
 
 -- Read only the saved report for the previous Taiwan calendar week.
@@ -123,7 +123,7 @@ language plpgsql
 stable
 security definer
 set search_path = public
-as $
+as $weekly_list$
 declare
   v_week_start date := (date_trunc('week', now() at time zone 'Asia/Taipei')::date - 7);
 begin
@@ -153,7 +153,7 @@ begin
     )
   order by g.project_start_date desc, g.project_name, g.member_nickname;
 end;
-$;
+$weekly_list$;
 revoke all on function public.list_project_attendance_gaps() from public, anon;
 grant execute on function public.list_project_attendance_gaps() to authenticated;
 
