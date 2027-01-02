@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, PointerEvent } from 'react'
 import App from '../App'
 import { isAuthConfigured, isAuthPartiallyConfigured, restoreSession, signIn, signOut } from '../services/auth'
 import type { AccountProfile } from '../services/auth'
@@ -23,7 +23,7 @@ export default function AuthGate() {
   const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
   const holdTimer = useRef<number | null>(null)
   const armedTimer = useRef<number | null>(null)
-  const holdTriggered = useRef(false)
+  const holdTriggered = useRef(false)\n  const loginForm = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
     if (!isAuthConfigured) return
@@ -64,7 +64,7 @@ export default function AuthGate() {
       return next
     })
   }
-  function handleLoginPointerDown(event: React.PointerEvent<HTMLButtonElement>) {
+  function handleLoginPointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (!hiddenGestureArmed) return
     event.preventDefault()
     holdTriggered.current = false
@@ -95,12 +95,12 @@ export default function AuthGate() {
     return <App />
   }
   if (checking) return <div className="auth-screen"><div className="auth-card"><div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>正在確認登入狀態…</p></div></div>
-  if (!profile) return <div className="auth-screen"><form className="auth-card" onSubmit={submit}>
+  if (!profile) return <div className="auth-screen"><form ref={loginForm} className="auth-card" onSubmit={submit}>
     <div className="auth-logo">✳</div><h1>LOG TOGETHER</h1><p>生態調查紀錄與管理平台</p>
     <label>帳號<input autoComplete="username" value={account} onChange={event => setAccount(event.target.value)} required placeholder="請輸入帳號"/></label>
     <label>密碼<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} placeholder="至少 6 個字元"/></label>
     {error && <div className="auth-error" role="alert">{error}</div>}
-    <button type="submit" className="auth-submit" disabled={busy} onClick={handleLoginTap} onPointerDown={handleLoginPointerDown} onPointerUp={handleLoginPointerEnd} onPointerCancel={handleLoginPointerEnd}>{busy ? '登入中…' : '登入'}</button>
+    <button type="button" className="auth-submit" disabled={busy} onClick={() => { if (hiddenGestureArmed) return; if (!account.trim() || !password) { handleLoginTap(); return } loginForm.current?.requestSubmit() }} onPointerDown={handleLoginPointerDown} onPointerUp={handleLoginPointerEnd} onPointerCancel={handleLoginPointerEnd}>{busy ? '登入中…' : '登入'}</button>
     <small>帳號由系統管理員建立；如需申請或重設密碼，請聯絡管理員。</small>
   </form>{godModeOpen && <GodModePanel onClose={() => setGodModeOpen(false)}/>}</div>
 
