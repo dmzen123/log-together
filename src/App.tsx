@@ -2386,7 +2386,32 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       {notice && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
       <div className="page-content">
         {page === 'home' && <>
-          <section className="welcome-panel"><div><div className="eyebrow">ECOLOGICAL SURVEY RECORDS</div><h1>{isAdmin ? '管理工作總覽' : '讓每一次調查，都留下完整紀錄。'}</h1><p>生態調查紀錄與管理平台</p></div><div className="welcome-art">🌿<span>FIELD<br/>NOTES</span></div></section>
+          <section className="welcome-panel"><div><div className="eyebrow">ECOLOGICAL SURVEY RECORDS</div><h1>{isAdmin ? '管理工作總覽' : '讓每一次調查，都留下完整紀錄。'}</h1><p>生態調查紀錄與管理平台</p></div><div className="welcome-art">
+            {isNightTheme ? <svg className="welcome-owl" viewBox="0 0 150 135" role="img" aria-label="貓頭鷹 FIELD NOTES 圖案">
+              <g fill="none" stroke="#9fbd8b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 103 Q38 88 58 96 Q79 105 101 91 Q119 81 135 92" />
+                <path d="M31 96 Q23 85 16 84 M31 96 Q33 83 42 79 M117 92 Q119 79 130 74 M117 92 Q132 89 138 96" />
+                <path d="M42 99 Q34 108 30 114 M111 94 Q119 105 124 111" />
+              </g>
+              <path d="M48 42 L43 17 Q60 20 68 34 Q75 29 82 34 Q91 20 108 17 L103 43 Q115 56 113 78 Q111 104 75 108 Q39 104 37 78 Q35 56 48 42Z" fill="#b9874e" stroke="#e2c99a" strokeWidth="2"/>
+              <path d="M51 47 Q42 60 47 83 Q52 101 75 103 Q98 101 103 83 Q108 60 99 47 Q88 37 75 40 Q62 37 51 47Z" fill="#f0dfbd"/>
+              <path d="M51 48 Q38 59 42 81 Q46 92 57 94 Q49 73 61 48Z" fill="#a97843"/>
+              <path d="M99 48 Q112 59 108 81 Q104 92 93 94 Q101 73 89 48Z" fill="#a97843"/>
+              <ellipse cx="62" cy="60" rx="15" ry="16" fill="#f7edda"/>
+              <ellipse cx="88" cy="60" rx="15" ry="16" fill="#f7edda"/>
+              <circle cx="63" cy="61" r="9" fill="#9b6937"/>
+              <circle cx="87" cy="61" r="9" fill="#9b6937"/>
+              <circle cx="63" cy="61" r="5.5" fill="#171b16"/>
+              <circle cx="87" cy="61" r="5.5" fill="#171b16"/>
+              <circle cx="65" cy="58" r="2" fill="#fff"/>
+              <circle cx="89" cy="58" r="2" fill="#fff"/>
+              <path d="M70 76 L75 82 L80 76Z" fill="#d89a38"/>
+              <path d="M58 86 Q75 78 92 86 L88 99 Q75 105 62 99Z" fill="#e8d2a9"/>
+              <g fill="#c39b68"><circle cx="68" cy="90" r="2"/><circle cx="82" cy="91" r="2"/><circle cx="75" cy="97" r="2"/></g>
+              <path d="M65 106 L62 112 M85 106 L88 112 M56 113 Q63 117 69 113 M81 113 Q87 117 94 113" fill="none" stroke="#d89a38" strokeWidth="3" strokeLinecap="round"/>
+              <text x="75" y="124" textAnchor="middle" fill="#e2ead8" fontSize="8" fontWeight="800" letterSpacing="2">FIELD NOTES</text>
+            </svg> : <>🌿<span>FIELD<br/>NOTES</span></>}
+          </div></section>
           <section className="checkin-panel"><div><div className="eyebrow">ATTENDANCE</div><h2>{isCurrentlyCheckedIn ? '目前狀態：上班中' : '目前狀態：尚未上班'}</h2><p>依裝置時間記錄打卡；定位失敗時仍可完成打卡。</p></div><div className="checkin-actions"><button className="primary-button" onClick={recordAttendance} disabled={checkinSubmitting}>{checkinSubmitting ? '定位中…' : isCurrentlyCheckedIn ? '下班打卡' : '上班打卡'}</button><button className="secondary-button" onClick={() => setPage('checkins')}>打卡紀錄</button></div></section>
           <div className="stats-grid"><div className="stat-card"><span>我的案件</span><strong>{activeProjects.length}</strong><small>目前可進入的案件</small></div><div className="stat-card"><span>待同步資料</span><strong>{pendingCount}</strong><small>需要時可手動上傳</small></div></div>
           <div className="section-heading"><div><h2>我的案件</h2><p>選擇案件，進入分區開始調查</p></div><button className="text-button" onClick={() => setPage('projects')}>查看全部 →</button></div>
