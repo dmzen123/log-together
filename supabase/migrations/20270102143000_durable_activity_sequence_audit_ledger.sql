@@ -63,6 +63,29 @@ create trigger attendance_events_capture_sequence_audit
 after insert on public.attendance_events
 for each row execute function public.capture_attendance_sequence_audit();
 
+-- Backfill all sequence-bearing records already in the test cloud before switching
+-- the administrator audit screen to the durable ledger.
+insert into public.activity_sequence_audit_events (
+  item_id, user_id, item_type, item_label, recorded_at,
+  device_id, device_sequence_no, deleted_at
+)
+select o.id, o.creator_user_id, 'observation', o.species_name_snapshot,
+       o.observed_at, o.device_id, o.device_sequence_no, o.deleted_at
+from public.observations o
+where o.device_id is not null and o.device_sequence_no is not null
+on conflict (item_id) do nothing;
+
+insert into public.activity_sequence_audit_events (
+  item_id, user_id, item_type, item_label, recorded_at,
+  device_id, device_sequence_no
+)
+select a.id, a.user_id, 'attendance',
+       case when a.event_type = 'clock_in' then '上班打卡' else '下班打卡' end,
+       a.recorded_at, a.device_id, a.device_sequence_no
+from public.attendance_events a
+where a.device_id is not null and a.device_sequence_no is not null
+on conflict (item_id) do nothing;
+
 create or replace function public.record_activity_sequence_audit(
   p_item_id uuid,
   p_item_type text,
