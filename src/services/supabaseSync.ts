@@ -463,7 +463,7 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
         case 'photo':
           await pushPhoto(p); break
         case 'attendance_event':
-          await upsert('attendance_events', { id: item.entityId, user_id: userId, event_type: p.eventType, recorded_at: p.recordedAt, latitude: p.latitude ?? null, longitude: p.longitude ?? null, accuracy_m: p.accuracyM ?? null, device_id: p.deviceId ?? null, device_sequence_no: p.deviceSequenceNo ?? null, created_at: p.recordedAt }); break
+          await upsert('attendance_events', { id: item.entityId, user_id: userId, event_type: p.eventType, recorded_at: p.recordedAt, latitude: p.latitude ?? null, longitude: p.longitude ?? null, accuracy_m: p.accuracyM ?? null, device_id: p.deviceId ?? null, device_sequence_no: p.deviceSequenceNo ?? null }); break
         case 'observation_history':
           await upsert('observation_history', { id: item.entityId, observation_id: p.recordId, changed_at: p.changedAt, before_json: p.before, after_json: p.after, editor_user_id: userId }); break
       }
