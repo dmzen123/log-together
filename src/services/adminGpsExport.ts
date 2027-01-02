@@ -1,4 +1,5 @@
 import { getSyncAccessToken } from './auth'
+import type { Project, SurveyRecord, ObservationPhoto } from './storage'
 
 const BASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
@@ -52,4 +53,47 @@ export async function loadAdminGpsTrackPoints(trackId: string, offset: number): 
   const result = await invokeAdminGpsExport({ action: 'points', track_id: trackId, offset })
   if (!Array.isArray(result.points)) throw new Error('雲端沒有回傳有效的 GPS 座標')
   return result.points as AdminGpsTrackPoint[]
+}
+
+
+export async function listAdminProjects(): Promise<Project[]> {
+  const result = await invokeAdminGpsExport({ action: 'projects' })
+  if (!Array.isArray(result.projects)) throw new Error('雲端沒有回傳有效的案件清單')
+  return result.projects.map((item: any) => ({
+    ...item,
+    syncStatus: 'synced',
+    remoteId: item.id,
+    archivedAt: item.archivedAt ?? undefined,
+  })) as Project[]
+}
+
+export async function loadAdminProjectExport(projectId: string): Promise<{
+  project: Project
+  records: SurveyRecord[]
+  photos: ObservationPhoto[]
+}> {
+  const result = await invokeAdminGpsExport({ action: 'project_export', project_id: projectId })
+  const project = result.project as Project | undefined
+  if (!project || !Array.isArray(result.records) || !Array.isArray(result.photos)) {
+    throw new Error('雲端沒有回傳完整的案件匯出資料')
+  }
+  const records = (result.records as Array<Record<string, unknown>>).map(record => {
+    const observedAt = new Date(String(record.observedAt))
+    if (!Number.isFinite(observedAt.getTime())) throw new Error('案件調查日期資料格式錯誤')
+    return {
+      ...record,
+      surveyDate: observedAt.toLocaleDateString('en-CA'),
+      surveyTime: observedAt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }),
+      syncStatus: 'synced' as const,
+    } as SurveyRecord
+  })
+  const photos = (result.photos as Array<Record<string, unknown>>).map(photo => ({
+    id: String(photo.id),
+    observationId: String(photo.observationId),
+    localUri: String(photo.signedUrl),
+    mimeType: String(photo.mimeType ?? 'image/jpeg'),
+    fileSizeBytes: Number(photo.fileSizeBytes ?? 0),
+    createdAt: String(photo.createdAt),
+  }))
+  return { project, records, photos }
 }
