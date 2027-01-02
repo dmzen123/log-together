@@ -64,6 +64,18 @@ async function requireAdmin(req: Request): Promise<{ userId: string }> {
 
 
 
+async function allRows(path: string) {
+  const output: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < 1000000; offset += PAGE_SIZE) {
+    const separator = path.includes("?") ? "&" : "?";
+    const response = await serviceRequest(path + separator + "limit=" + PAGE_SIZE + "&offset=" + offset);
+    const batch = await response.json() as Array<Record<string, unknown>>;
+    output.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return output;
+}
+
 async function listAllProjects() {
   const [projects, memberships, zones] = await Promise.all([
     allRows("/rest/v1/projects?select=*&order=created_at.desc,id.asc"),
