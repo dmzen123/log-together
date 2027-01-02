@@ -916,6 +916,8 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
   }
   let gpsPointCount = 0
   for (const track of trackRows) {
+    // Deleted tracks keep their cloud tombstone; their old points must not be restored.
+    if (track.deleted_at || track.status === 'deleted') continue
     const existingIds = new Set(existingGpsPointIdsByTrack[String(track.id)] ?? [])
     gpsPointCount += await downloadTrackPoints(String(track.id), existingIds)
   }
