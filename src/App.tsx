@@ -2162,10 +2162,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     const project = projects.find(item => item.id === record.projectId)
     if (!project || project.status === '已完成' || project.archivedAt || record.deletedAt) { setNotice('案件已完成、封存或紀錄已刪除，目前不能刪除'); return }
     if (!canEditRecord(record)) { setNotice('只能刪除自己建立的調查紀錄；案件管理員也不能刪除其他人的紀錄'); return }
-    if (!window.confirm(`確定刪除「${record.species}」這筆調查紀錄？刪除後會在 8 小時內保留，之後自動清除。`)) return
+    if (!window.confirm(`確定刪除「${record.species}」這筆調查紀錄？刪除後會保留 1 小時，之後自動清除。`)) return
     const deletedAt = new Date().toISOString()
     setData(prev => ({ ...markProjectDataPresent(prev, project.id), records: prev.records.map(r => r.id === record.id ? { ...r, deletedAt } : r) }))
-    setNotice('紀錄已刪除，將保留最多 8 小時後清除')
+    setNotice('紀錄已刪除，將保留最多 1 小時後清除')
   }
   function showRecordHistory(record: SurveyRecord) {
     const history = data.recordHistory.filter(item => item.recordId === record.id).sort((a,b) => b.changedAt.localeCompare(a.changedAt))
