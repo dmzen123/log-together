@@ -568,6 +568,13 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const localProjectIds = new Set(data.projects.map(project => project.id))
       const localRecordById = new Map(data.records.map(record => [record.id, record]))
       const addedProjects = remote.projects.filter(project => !localProjectIds.has(project.id)).length
+      const updatedProjects = remote.projects.filter(project => {
+        const local = localProjectsById.get(project.id)
+        return !!local && (local.name !== project.name || local.startDate !== project.startDate || local.endDate !== project.endDate
+          || local.description !== project.description || local.status !== project.status
+          || JSON.stringify(local.zones) !== JSON.stringify(project.zones)
+          || JSON.stringify(local.memberAccounts ?? []) !== JSON.stringify(project.memberAccounts ?? []))
+      }).length
       const addedRecords = remote.records.filter(record => !localRecordById.has(record.id) && !record.deletedAt).length
       const newlyDeletedRecords = remote.records.filter(record => !!record.deletedAt && !!localRecordById.get(record.id) && !localRecordById.get(record.id)?.deletedAt).length
       const updatedRecords = remote.records.filter(record => {
@@ -578,6 +585,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const addedPhotos = remote.photos.length
       const changes: string[] = [...uploadedSummary]
       if (addedProjects) changes.push(`新增案件 ${addedProjects} 個`)
+      if (updatedProjects) changes.push(`更新案件 ${updatedProjects} 個`)
       if (addedRecords) changes.push(`新增物種紀錄 ${addedRecords} 筆`)
       if (updatedRecords) changes.push(`更新物種紀錄 ${updatedRecords} 筆`)
       if (newlyDeletedRecords) changes.push(`刪除物種紀錄 ${newlyDeletedRecords} 筆`)
