@@ -326,14 +326,15 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const finalData = await loadAppData({ includeGpsTrackPoints: false })
       const finalQueue = await listSyncQueue()
       const finalVerification = await verifyAttendanceEventsCloudBackup(finalData.attendanceEvents, finalQueue)
-      const safeIds = new Set(finalVerification.safeIds)
-      if (!verification.safeIds.every(id => safeIds.has(id))) { setNotice('打卡資料在確認期間發生變動，為保護資料，本次沒有釋放，請重新操作。'); return }
-      saveReleasedAttendanceIds([...getReleasedAttendanceIds(), ...finalVerification.safeIds])
+      const latestAttendanceId = finalData.attendanceEvents.reduce< string | null>((latest, event) => !latest || event.recordedAt > (finalData.attendanceEvents.find(item => item.id === latest)?.recordedAt ?? '') ? event.id : latest, null)
+      const safeIds = new Set(finalVerification.safeIds.filter(id => id !== latestAttendanceId))
+      if (!verification.safeIds.filter(id => id !== latestAttendanceId).every(id => safeIds.has(id))) { setNotice('打卡資料在確認期間發生變動，為保護資料，本次沒有釋放，請重新操作。'); return }
+      saveReleasedAttendanceIds([...getReleasedAttendanceIds(), ...[...safeIds]])
       const nextData = { ...finalData, attendanceEvents: finalData.attendanceEvents.filter(event => !safeIds.has(event.id)) }
       await saveAppData(nextData, { preserveGpsPoints: true, skipSyncQueue: true })
       skipNextSyncQueueSaveRef.current = true
       setData(nextData)
-      setNotice(`已釋放 ${safeIds.size} 筆本機打卡紀錄；雲端完整歷史仍保留。${finalVerification.blockedCount ? `另有 ${finalVerification.blockedCount} 筆尚未符合釋放條件，已保留。` : ''}`)
+      setNotice(`已釋放 ${safeIds.size} 筆本機打卡紀錄；保留最近一筆作為目前上下班狀態判斷，雲端完整歷史仍保留。${finalVerification.blockedCount ? `另有 ${finalVerification.blockedCount} 筆尚未符合釋放條件，已保留。` : ''}`)
     } catch (error) { setNotice(error instanceof Error ? error.message : '釋放本機打卡資料失敗；雲端原始資料仍保留') }
   }
 
