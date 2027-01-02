@@ -1,4 +1,4 @@
-export type ActivitySequence = { deviceId: string; sequenceNo: number }
+export type ActivitySequence = { deviceId: string; deviceSequenceNo: number }
 
 const DEVICE_KEY = 'log-together-device-id'
 const SEQUENCE_KEY = 'log-together-device-sequence'
