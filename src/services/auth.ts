@@ -298,3 +298,7 @@ export async function verifyGodMode(credential:string): Promise<{token:string;ex
 export async function godModeAction<T = unknown>(token:string, action:string, values:Record<string,unknown> = {}):Promise<T> {
   return godModeRequest<T>({action,...values},token)
 }
+
+export async function getGodModeStatus(): Promise<{initialized:boolean}> {
+  return godModeRequest<{initialized:boolean}>({action:'status'})
+}
