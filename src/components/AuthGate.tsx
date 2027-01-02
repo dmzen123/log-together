@@ -63,7 +63,7 @@ export default function AuthGate() {
       return next
     })
   }
-  function handleLoginPointerDown(event: PointerEvent<HTMLButtonElement>) {
+  function handleLoginPointerDown() {
     if (!hiddenGestureArmed) return
     if (holdTimer.current) window.clearTimeout(holdTimer.current)
     holdTimer.current = window.setTimeout(() => {
