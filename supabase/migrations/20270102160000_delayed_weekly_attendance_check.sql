@@ -111,4 +111,17 @@ revoke all on function public.list_project_attendance_gaps() from public, anon;
 grant execute on function public.list_project_attendance_gaps() to authenticated;
 
 -- pg_cron schedules are UTC; 00:05 UTC is 08:05 in Taiwan.
-select cron.alter_job(2, schedule => '5 0 * * 1');
+do $schedule$
+declare
+  v_job_id bigint;
+begin
+  select jobid into v_job_id
+  from cron.job
+  where jobname = 'log-together-weekly-attendance-gap-check'
+  limit 1;
+
+  if v_job_id is not null then
+    perform cron.alter_job(v_job_id, schedule => '5 0 * * 1');
+  end if;
+end;
+$schedule$;
