@@ -670,7 +670,7 @@ export async function downloadSupabaseProject(projectId: string): Promise<Remote
     creatorUserId: String(p.creator_user_id), remoteId: String(p.id), syncStatus: 'synced',
     createdAt: String(p.created_at), archivedAt: p.archived_at ? String(p.archived_at) : undefined,
   }
-  const records: SurveyRecord[] = observationRows.map(o => ({
+  const records: SurveyRecord[] = changedObservationRows.map(o => ({
     id: String(o.id), projectId: String(o.project_id), zoneId: String(o.zone_id),
     authorUserId: String(o.creator_user_id), authorNicknameSnapshot: String(o.creator_nickname_snapshot ?? ''),
     remoteId: String(o.id), syncStatus: 'synced', species: String(o.species_name_snapshot), count: Number(o.count_value ?? 1),
@@ -845,7 +845,7 @@ export async function downloadSupabaseTrack(trackId: string): Promise<{ track: G
   return { track, pointCount }
 }
 
-export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}): Promise<RemoteWorkspace> {
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}, existingRecordUpdatedAtById: Record<string, string> = {}): Promise<RemoteWorkspace> {
   const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
@@ -853,14 +853,24 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows, purgedRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
-    allRows('/rest/v1/observations?select=*&order=observed_at.asc,id.asc' + exclusion),
+    allRows('/rest/v1/observations?select=id,updated_at,deleted_at,project_id&order=observed_at.asc,id.asc' + exclusion),
     allRows('/rest/v1/gps_tracks?select=*&order=started_at.asc,id.asc' + trackExclusion),
     allRows('/rest/v1/attendance_events?select=*&order=recorded_at.asc,id.asc'),
     allRows('/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role,user_profiles(nickname)&order=project_id.asc,user_id.asc'),
     allRows('/rest/v1/species_catalog?select=*&order=class_name.asc,order_name.asc,family.asc,common_name.asc'),
     api('/rest/v1/rpc/list_purged_observations', { method: 'POST', body: JSON.stringify({ p_project_ids: null }) }).then(response => response.json() as Promise<JsonRow[]>),
   ])
-  const observationIds = observationRows.map(row => String(row.id))
+  const observationMetaRows = observationRows
+  const observationIds = observationMetaRows.map(row => String(row.id))
+  // Existing unchanged observations need only a lightweight version check; fetch full fields only for new or changed records.
+  const changedObservationIds = observationMetaRows
+    .filter(row => existingRecordUpdatedAtById[String(row.id)] !== String(row.updated_at))
+    .map(row => String(row.id))
+  const changedObservationRows: JsonRow[] = []
+  for (let offset = 0; offset < changedObservationIds.length; offset += 100) {
+    const filter = encodeURIComponent('(' + changedObservationIds.slice(offset, offset + 100).join(',') + ')')
+    changedObservationRows.push(...await allRows('/rest/v1/observations?select=*&id=in.' + filter + '&order=observed_at.asc,id.asc' + exclusion))
+  }
   const photoRows: JsonRow[] = []
   const historyRows: JsonRow[] = []
   for (let offset = 0; offset < observationIds.length; offset += 100) {
