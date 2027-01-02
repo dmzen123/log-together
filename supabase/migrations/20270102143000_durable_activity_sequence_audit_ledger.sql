@@ -63,6 +63,41 @@ create trigger attendance_events_capture_sequence_audit
 after insert on public.attendance_events
 for each row execute function public.capture_attendance_sequence_audit();
 
+create or replace function public.record_activity_sequence_audit(
+  p_item_id uuid,
+  p_item_type text,
+  p_item_label text,
+  p_recorded_at timestamptz,
+  p_device_id text,
+  p_device_sequence_no bigint,
+  p_deleted_at timestamptz default null
+)
+returns void
+language plpgsql security definer set search_path = public
+as $record_sequence$
+begin
+  if auth.uid() is null or p_item_type <> 'observation'
+     or p_item_id is null or p_recorded_at is null
+     or nullif(p_device_id, '') is null or p_device_sequence_no is null
+     or p_device_sequence_no <= 0 then
+    raise exception 'Invalid activity sequence audit event' using errcode = '22023';
+  end if;
+  insert into public.activity_sequence_audit_events (
+    item_id, user_id, item_type, item_label, recorded_at,
+    device_id, device_sequence_no, deleted_at
+  ) values (
+    p_item_id, auth.uid(), p_item_type, coalesce(nullif(p_item_label, ''), '物種紀錄'),
+    p_recorded_at, p_device_id, p_device_sequence_no, p_deleted_at
+  )
+  on conflict (item_id) do update
+    set item_label = excluded.item_label,
+        deleted_at = coalesce(excluded.deleted_at, public.activity_sequence_audit_events.deleted_at)
+    where public.activity_sequence_audit_events.user_id = auth.uid();
+end;
+$record_sequence$;
+revoke all on function public.record_activity_sequence_audit(uuid, text, text, timestamptz, text, bigint, timestamptz) from public, anon;
+grant execute on function public.record_activity_sequence_audit(uuid, text, text, timestamptz, text, bigint, timestamptz) to authenticated;
+
 drop function if exists public.list_activity_sequence_audit(date, date, uuid);
 create function public.list_activity_sequence_audit(
   p_start_date date default null, p_end_date date default null, p_user_id uuid default null
