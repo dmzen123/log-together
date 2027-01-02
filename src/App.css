@@ -239,3 +239,12 @@
 .app-shell[data-theme="night"] .species-choice,.app-shell[data-theme="night"] .species-manager-row{background:#1d2d25;border-color:#394b3e;color:#dce8dc}
 .app-shell[data-theme="night"] .track-map{background:#24352c}
 @media(max-width:650px){.theme-toggle{padding:5px 8px;font-size:9px}.top-actions{gap:8px}}
+
+/* Admin GPS export: select a user, then individual tracks */
+.attendance-filter-panel select{min-width:165px;padding:8px 9px;border:1px solid #dce5d9;border-radius:8px;background:#fff;color:#405343;font:inherit}
+.admin-gps-track-option{display:flex;align-items:center;gap:12px;padding:11px 2px;border-bottom:1px solid #edf0e9;color:#59695a;font-size:12px;cursor:pointer}
+.admin-gps-track-option input{flex:none;min-width:18px;width:18px;height:18px;margin:0;accent-color:#397448}
+.admin-gps-track-option>span{display:grid;gap:4px;min-width:0;flex:1}
+.admin-gps-track-option strong{overflow-wrap:anywhere;color:#405343}
+.admin-gps-track-option small{color:#778575;font-size:10px}
+.admin-gps-track-option>b{flex:none;font-size:10px}
