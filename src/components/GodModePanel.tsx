@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { godModeAction, initializeGodMode, verifyGodMode } from '../services/auth'
+import { godModeAction, getGodModeStatus, initializeGodMode, signIn, verifyGodMode } from '../services/auth'
 import type { GodModeAccount, AccountRole } from '../services/auth'
 
 type Props = { onClose: () => void }
@@ -15,8 +15,12 @@ export default function GodModePanel({ onClose }: Props) {
   const [generated, setGenerated] = useState('')
   const [rotationId, setRotationId] = useState('')
   const [confirmedSaved, setConfirmedSaved] = useState(false)
+  const [initialized, setInitialized] = useState<boolean | null>(null)
+  const [bootstrap, setBootstrap] = useState({account:'',password:''})
   const [form, setForm] = useState({ accountName: '', nickname: '', password: '', role: 'member' as AccountRole })
   const [resetPasswords, setResetPasswords] = useState<Record<string,string>>({})
+
+  useEffect(() => { getGodModeStatus().then(v=>setInitialized(v.initialized)).catch(e=>setError(e instanceof Error ? e.message : '無法讀取設定狀態')) }, [])
 
   async function refresh() {
     if (!token) return
@@ -37,9 +41,11 @@ export default function GodModePanel({ onClose }: Props) {
   }
   async function initialize() {
     await run(async () => {
+      await signIn(bootstrap.account, bootstrap.password)
       const result = await initializeGodMode()
       setGenerated(result.credential)
       setRotationId((result as {rotationId?:string}).rotationId || '')
+      setInitialized(false)
       setMessage('已產生首次憑證。請先保存並確認，確認前上帝模式尚未啟用。')
     })
   }
