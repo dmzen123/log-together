@@ -120,7 +120,7 @@ export default function GodModePanel({ onClose }: Props) {
             <button className="auth-submit" disabled={!confirmedSaved || busy} onClick={confirmRotation}>確認保存並啟用新憑證</button>
             <p className="god-help">未確認前舊憑證仍有效；新憑證準備程序 30 分鐘後逾時。</p>
           </>}
-          {!rotationId && <><label className="god-check"><input type="checkbox" checked={confirmedSaved} onChange={e=>setConfirmedSaved(e.target.checked)}/> 我已將首次憑證保存至安全位置，並確認可以取回。</label><button className="auth-submit" disabled={!confirmedSaved || busy} onClick={()=>run(async()=>{await godModeAction('', 'initialize-confirm',{rotationId});setGenerated('');setMessage('上帝模式已啟用，請使用剛才保存的憑證登入。')})}>確認保存並啟用上帝模式</button></>}
+          {!rotationId && <><label className="god-check"><input type="checkbox" checked={confirmedSaved} onChange={e=>setConfirmedSaved(e.target.checked)}/> 我已將首次憑證保存至安全位置，並確認可以取回。</label><button className="auth-submit" disabled={!confirmedSaved || busy} onClick={()=>run(async()=>{await godModeAction('', 'initialize-confirm',{rotationId});setGenerated('');setInitialized(true);setBootstrap(v=>({...v,password:''}));setConfirmedSaved(false);setMessage('上帝模式已啟用，請使用剛才保存的憑證登入。')})}>確認保存並啟用上帝模式</button></>}
         </div>
       </>}
       {token && <>
