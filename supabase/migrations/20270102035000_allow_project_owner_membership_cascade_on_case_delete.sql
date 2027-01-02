@@ -5,14 +5,14 @@ security definer
 set search_path to 'public'
 as $function$
 declare
-  v_project_exists boolean;
+  v_creator_user_id uuid;
 begin
   if tg_op = 'INSERT' then
     if new.membership_role = 'owner' then
-      select creator_user_id into v_project_exists
+      select creator_user_id into v_creator_user_id
       from public.projects
       where id = new.project_id;
-      if new.user_id is distinct from (select creator_user_id from public.projects where id = new.project_id) then
+      if new.user_id is distinct from v_creator_user_id then
         raise exception 'Only the original case creator can be owner';
       end if;
     end if;
@@ -21,9 +21,8 @@ begin
 
   if tg_op = 'DELETE' then
     if old.membership_role = 'owner' then
-      -- Keep the owner protected while the case exists. When the parent
-      -- project is being deleted, its FK cascade removes this membership;
-      -- allow that cascade so an empty case can be deleted as a whole.
+      -- Keep the owner protected while the case exists. During the parent
+      -- project's FK cascade, the project row is already absent.
       if exists (select 1 from public.projects where id = old.project_id) then
         raise exception 'The case owner membership cannot be removed';
       end if;
