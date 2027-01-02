@@ -1893,7 +1893,18 @@ function buildSyncStoreEntries(
       continue
     }
     const prior = existing.find(item => item.kind === 'queue' && item.entityType === change.entityType && item.entityId === change.entityId && (item.status === 'pending' || item.status === 'failed'))
-    if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') continue
+    if (prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'delete') {
+      if (change.entityType === 'observation') {
+        // A locally created observation deleted before first sync must still
+        // reach the cloud as a tombstone so its device sequence remains auditable.
+        output.push({
+          kind: 'queue', ...change, operation: 'create', basePayload: undefined,
+          id: createId(), idempotencyKey: ['observation', change.entityId, 'create', now].join(':'),
+          status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now,
+        })
+      }
+      continue
+    }
     const operation = prior?.kind === 'queue' && prior.operation === 'create' && change.operation === 'update' ? 'create' : change.operation
     output.push({ kind: 'queue', ...change, basePayload: prior?.kind === 'queue' ? prior.basePayload : change.basePayload, operation, id: createId(), idempotencyKey: [change.entityType, change.entityId, operation, now].join(':'), status: 'pending', attemptCount: 0, createdAt: now, updatedAt: now })
   }
