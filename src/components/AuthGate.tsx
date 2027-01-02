@@ -19,7 +19,7 @@ export default function AuthGate() {
   const [accountsOpen, setAccountsOpen] = useState(false)
   const [profileSettingsOpen, setProfileSettingsOpen] = useState(false)
   const [godModeOpen, setGodModeOpen] = useState(false)
-  const [, setHiddenTapCount] = useState(0)
+  const hiddenTapCount = useRef(0)
   const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
   const holdTimer = useRef<number | null>(null)
   const armedTimer = useRef<number | null>(null)
@@ -52,23 +52,20 @@ export default function AuthGate() {
   }
   function handleLoginTap() {
     if (hiddenGestureArmed) return
-    setHiddenTapCount(count => {
-      const next = count + 1
-      if (next >= 7) {
-        setHiddenGestureArmed(true)
-        if (armedTimer.current) window.clearTimeout(armedTimer.current)
-        armedTimer.current = window.setTimeout(() => { setHiddenGestureArmed(false); setHiddenTapCount(0) }, 30000)
-        return 0
-      }
-      return next
-    })
+    hiddenTapCount.current += 1
+    if (hiddenTapCount.current >= 7) {
+      hiddenTapCount.current = 0
+      setHiddenGestureArmed(true)
+      if (armedTimer.current) window.clearTimeout(armedTimer.current)
+      armedTimer.current = window.setTimeout(() => { setHiddenGestureArmed(false); hiddenTapCount.current = 0 }, 30000)
+    }
   }
   function handleLoginPointerDown() {
     if (!hiddenGestureArmed) return
     if (holdTimer.current) window.clearTimeout(holdTimer.current)
     holdTimer.current = window.setTimeout(() => {
       setHiddenGestureArmed(false)
-      setHiddenTapCount(0)
+      hiddenTapCount.current = 0
       if (armedTimer.current) window.clearTimeout(armedTimer.current)
       setGodModeOpen(true)
     }, 5000)
