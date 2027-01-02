@@ -23,7 +23,6 @@ export default function AuthGate() {
   const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
   const holdTimer = useRef<number | null>(null)
   const armedTimer = useRef<number | null>(null)
-  const holdTriggered = useRef(false)
   const loginForm = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
@@ -52,7 +51,6 @@ export default function AuthGate() {
     } finally { setBusy(false) }
   }
   function handleLoginTap() {
-    if (holdTriggered.current) { holdTriggered.current = false; return }
     if (hiddenGestureArmed) return
     setHiddenTapCount(count => {
       const next = count + 1
@@ -67,11 +65,8 @@ export default function AuthGate() {
   }
   function handleLoginPointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (!hiddenGestureArmed) return
-    event.preventDefault()
-    holdTriggered.current = false
     if (holdTimer.current) window.clearTimeout(holdTimer.current)
     holdTimer.current = window.setTimeout(() => {
-      holdTriggered.current = true
       setHiddenGestureArmed(false)
       setHiddenTapCount(0)
       if (armedTimer.current) window.clearTimeout(armedTimer.current)
