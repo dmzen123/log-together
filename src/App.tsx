@@ -473,7 +473,16 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     try {
       const releasedProjectIds = data.projects.filter(project => project.localDataReleased && !project.accessRevoked).map(project => project.id)
       const releasedTrackIds = data.gpsTracks.filter(track => track.localPointsReleased).map(track => track.id)
-      const remote = await downloadSupabaseWorkspace(releasedProjectIds, releasedTrackIds)
+      const downloadableLocalTracks = data.gpsTracks.filter(track => !track.localPointsReleased)
+      const localGpsPoints = await loadAllGpsTrackPoints(downloadableLocalTracks)
+      const existingGpsPointIdsByTrack: Record<string, string[]> = {}
+      for (const point of localGpsPoints) (existingGpsPointIdsByTrack[point.trackId] ??= []).push(point.id)
+      const remote = await downloadSupabaseWorkspace(
+        releasedProjectIds,
+        releasedTrackIds,
+        data.photos.map(photo => photo.id),
+        existingGpsPointIdsByTrack,
+      )
       // Refresh the durable queue after upload so the download merge protects the
       // exact set of local changes that are still pending or failed.
       const latestSyncQueue = await listSyncQueue()
@@ -521,9 +530,28 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       gpsPointCountsRef.current = downloadedPointCounts
       setGpsPointCounts(downloadedPointCounts)
       if (page === 'admin') await refreshAttendanceGaps()
-      const downloadedActiveRecordCount = remote.records.filter(record => !record.deletedAt).length
-      const downloadedDeletedRecordCount = remote.records.length - downloadedActiveRecordCount
-      setNotice(`已下載雲端資料：${remote.projects.length} 個案件、${downloadedActiveRecordCount} 筆有效調查紀錄${downloadedDeletedRecordCount ? '（另同步 ' + downloadedDeletedRecordCount + ' 筆已刪除標記）' : ''}、${remote.gpsPointCount} 個 GPS 座標、${remote.photos.length} 張照片。${releasedProjectIds.length ? ' 另有 ' + releasedProjectIds.length + ' 個已釋放歷史案件、' + releasedTrackIds.length + ' 條已釋放 GPS 軌跡維持雲端存放。' : releasedTrackIds.length ? ' 另有 ' + releasedTrackIds.length + ' 條已釋放 GPS 軌跡維持雲端存放。' : ''}`)
+      const localProjectIds = new Set(data.projects.map(project => project.id))
+      const localRecordById = new Map(data.records.map(record => [record.id, record]))
+      const addedProjects = remote.projects.filter(project => !localProjectIds.has(project.id)).length
+      const addedRecords = remote.records.filter(record => !localRecordById.has(record.id) && !record.deletedAt).length
+      const newlyDeletedRecords = remote.records.filter(record => !!record.deletedAt && !!localRecordById.get(record.id) && !localRecordById.get(record.id)?.deletedAt).length
+      const updatedRecords = remote.records.filter(record => {
+        const local = localRecordById.get(record.id)
+        return !!local && !record.deletedAt && !local.deletedAt && record.updatedAt !== local.updatedAt
+      }).length
+      const addedAttendance = remote.attendanceEvents.filter(event => !data.attendanceEvents.some(local => local.id === event.id)).length
+      const addedPhotos = remote.photos.length
+      const changes: string[] = []
+      if (addedProjects) changes.push(`新增案件 ${addedProjects} 個`)
+      if (addedRecords) changes.push(`新增物種紀錄 ${addedRecords} 筆`)
+      if (updatedRecords) changes.push(`更新物種紀錄 ${updatedRecords} 筆`)
+      if (newlyDeletedRecords) changes.push(`刪除物種紀錄 ${newlyDeletedRecords} 筆`)
+      if (addedPhotos) changes.push(`新增照片 ${addedPhotos} 張`)
+      if (remote.gpsPointCount) changes.push(`新增 GPS 座標 ${remote.gpsPointCount} 個`)
+      if (addedAttendance) changes.push(`新增打卡紀錄 ${addedAttendance} 筆`)
+      setNotice(changes.length
+        ? `同步完成，本次${changes.join('、')}。`
+        : '同步完成，資料已是最新，無需更新。')
       downloadResumeRef.current = false
       await refreshSyncStatus()
       return true
