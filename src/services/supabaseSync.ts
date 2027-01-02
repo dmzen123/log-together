@@ -897,6 +897,8 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
   const trackExclusion = excludedTracks.length ? '&id=not.in.' + encodeURIComponent('(' + excludedTracks.join(',') + ')') : ''
+  const excludedAttendance = [...new Set(excludedAttendanceIds.filter(Boolean))]
+  const attendanceExclusion = excludedAttendance.length ? '&id=not.in.' + encodeURIComponent('(' + excludedAttendance.join(',') + ')') : ''
   const [projectRows, zoneRows, observationRows, trackRows, attendanceRows, memberRows, speciesRows, purgedRows] = await Promise.all([
     allRows('/rest/v1/projects?select=*&order=created_at.asc'),
     allRows('/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc'),
