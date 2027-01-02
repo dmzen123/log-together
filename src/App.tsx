@@ -648,7 +648,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     window.addEventListener('online', resume)
     return () => window.removeEventListener('online', resume)
   }, [profile?.userId, offline])
-  const hasProjectAccess = (project: Project) => !project.accessRevoked && (!profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true)
+  const hasProjectAccess = (project: Project) => !project.accessRevoked && (isAdmin || !profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId) === true)
   // Revoked memberships are fully hidden from the former member's interface.
   const projects = data.projects.filter(project => hasProjectAccess(project))
   const activeProjects = projects.filter(project => !project.archivedAt)
@@ -658,6 +658,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
   const selectedZone = selectedProject?.zones.find(z => z.id === selectedZoneId)
   const selectedProjectReadOnly = !!selectedProject && (selectedProject.status === '已完成' || !!selectedProject.archivedAt || !!selectedProject.accessRevoked)
   const canManageProject = (project: Project) => !project.accessRevoked && (!profile || project.creatorUserId === profile.userId || project.memberAccounts?.some(member => member.userId === profile.userId && (member.role === 'owner' || member.role === 'admin')) === true)
+  const canDeleteEmptyProject = (project: Project) => !project.accessRevoked && (isAdmin || canManageProject(project))
   const canEditRecord = (record: SurveyRecord) => !projects.find(project => project.id === record.projectId)?.accessRevoked && (!profile || record.authorUserId === profile.userId)
   const visibleNav = nav.filter(item => !item.admin || isAdmin)
   const today = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'long' }).format(new Date())
@@ -1754,10 +1755,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
     setNotice('案件已還原至我的案件')
   }
   async function deleteEmptyProject(project: Project) {
-    if (!canManageProject(project)) { setNotice('只有案件建立者或案件管理員可以刪除案件'); return }
+    if (!canDeleteEmptyProject(project)) { setNotice('只有案件建立者、案件管理員、行政管理員或系統管理員可以刪除空案件'); return }
     if (data.records.some(record => record.projectId === project.id)) {
       const activeCount = data.records.filter(record => record.projectId === project.id && !record.deletedAt).length
-      setNotice(activeCount ? '此案件仍有調查紀錄，不可刪除。' : '此案件仍有刪除未滿 8 小時的紀錄，保留期限屆滿並完成雲端清理後才能刪除。')
+      setNotice(activeCount ? '此案件仍有調查紀錄，不可刪除。' : '案件仍有尚未滿 1 小時的刪除紀錄，請稍後再刪除。')
       return
     }
     try {
@@ -1765,7 +1766,10 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       const pendingObservation = queue.find(item => {
         if (item.entityType !== 'observation' || item.status === 'synced') return false
         const payload = item.payload && typeof item.payload === 'object' ? item.payload as Partial<SurveyRecord> : {}
-        return payload.projectId === project.id
+        if (payload.projectId !== project.id) return false
+        // An expired delete tombstone is safe to remove with its now-empty case.
+        const deletedAt = payload.deletedAt ? new Date(payload.deletedAt).getTime() : NaN
+        return !Number.isFinite(deletedAt) || deletedAt > Date.now() - 60 * 60 * 1000
       })
       if (pendingObservation) {
         setNotice('此案件仍有調查紀錄待同步或待處理；請先完成該筆同步，避免刪除案件時遺失紀錄。')
@@ -1782,14 +1786,14 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
       setNotice(error instanceof Error ? error.message : '目前無法確認案件的雲端資料，為保護資料已取消刪除。')
       return
     }
-    if (!window.confirm(`確定刪除空案件「${project.name}」？此案件沒有調查紀錄，刪除後無法還原。`)) return
+    if (!window.confirm(`確定永久刪除空案件「${project.name}」？此操作會一併刪除雲端案件、所有分區及相關資料，其他裝置也無法再下載或恢復，且無法復原。`)) return
     setData(prev => ({ ...prev, projects: prev.projects.filter(item => item.id !== project.id) }))
     if (selectedProjectId === project.id) {
       setSelectedProjectId('')
       setSelectedZoneId('')
       setPage('projects')
     }
-    setNotice('空案件已刪除；雲端刪除會在同步時確認完成')
+    setNotice('空案件已從本機移除；請完成同步，確認雲端案件也已永久刪除。')
   }
   function addZone() {
     if (!selectedProject) return
@@ -2131,7 +2135,7 @@ function App({ profile, offline = false, onLogout, onOpenAccounts, onOpenProfile
         </>}
         {page === 'projects' && <><div className="page-heading"><div><div className="eyebrow">FIELD PROJECTS</div><h1>{showArchivedProjects ? '已封存案件' : '我的案件'}</h1><p>案件依日期由新到舊排列；已封存案件不會刪除任何調查資料。</p></div><div className="page-heading-actions"><button className="secondary-button" onClick={() => setShowArchivedProjects(value => !value)}>{showArchivedProjects ? '返回我的案件' : `已封存案件（${data.projects.filter(project => !!project.archivedAt).length}）`}</button>{!showArchivedProjects && <button className="primary-button" onClick={openNewProject}>＋ 建立案件</button>}</div></div>
           {projectForm && <div className="form-panel"><h3>{editingProjectId ? '修改案件' : '建立新案件'}</h3><div className="form-grid"><label>案件名稱<input value={projectDraft.name} onChange={e => setProjectDraft({ ...projectDraft, name: e.target.value })} placeholder="例如：1151012-1019 大雪山"/></label><label>案件說明（選填）<input value={projectDraft.description} onChange={e => setProjectDraft({ ...projectDraft, description: e.target.value })} placeholder="簡短說明"/></label></div><div className="form-actions"><button className="secondary-button" onClick={() => setProjectForm(false)}>取消</button><button className="primary-button" onClick={saveProject}>保存案件</button></div></div>}
-          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="project-download-actions"><button className="secondary-button" onClick={() => void exportProjectExcel(p)} disabled={!!storageBusyProjectId}>Excel 下載</button><button className="secondary-button" onClick={() => void exportProjectZip(p)} disabled={!!storageBusyProjectId}>{storageBusyProjectId === p.id ? "打包中…" : "完整下載 ZIP"}</button></div><div className="row-actions">{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button>{canManageProject(p) && <><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button><button className="secondary-button" disabled={data.records.some(record => record.projectId === p.id)} title={data.records.some(record => record.projectId === p.id) ? (data.records.some(record => record.projectId === p.id && !record.deletedAt) ? '案件仍有調查紀錄' : '刪除紀錄尚未滿 8 小時或尚未完成雲端清理') : '刪除沒有調查紀錄的案件'} onClick={() => deleteEmptyProject(p)}>刪除案件</button>{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
+          {visibleProjects.length ? <div className="project-list">{visibleProjects.map(p => <div className="project-row" key={p.id}><div className="project-symbol">⌖</div><div className="project-info"><div className="project-title-line"><h3>{p.name}</h3><span className={`status-pill ${p.status === '進行中' ? 'live' : ''}`}>{p.status}</span></div><p>{p.zones.length} 個分區　·　成員：{(p.members ?? []).join('、') || '尚無成員'}</p>{!showArchivedProjects && <div className="zone-chips">{[...p.zones].sort((a,b) => a.sortOrder-b.sortOrder).map(z => <button key={z.id} onClick={() => { setSelectedProjectId(p.id); setSelectedZoneId(z.id); setPage('records') }}>{z.name}</button>)}</div>}</div><div className="project-download-actions"><button className="secondary-button" onClick={() => void exportProjectExcel(p)} disabled={!!storageBusyProjectId}>Excel 下載</button><button className="secondary-button" onClick={() => void exportProjectZip(p)} disabled={!!storageBusyProjectId}>{storageBusyProjectId === p.id ? "打包中…" : "完整下載 ZIP"}</button></div><div className="row-actions">{showArchivedProjects ? <button className="secondary-button" onClick={() => restoreProject(p)}>還原案件</button> : <><button className="outline-button" onClick={() => goToProject(p)}>進入案件 →</button>{canManageProject(p) && <><button className="secondary-button" onClick={() => manageMembers(p)}>管理成員</button><button className="secondary-button" onClick={() => editProject(p)} disabled={p.status === '已完成'}>修改</button><button className="secondary-button" onClick={() => toggleProjectStatus(p)}>{p.status === '進行中' ? '標記完成' : '重新開放'}</button>{p.status === '已完成' && <button className="secondary-button" onClick={() => archiveProject(p)}>封存</button>}</>}</>}{canDeleteEmptyProject(p) && <button className="secondary-button" disabled={data.records.some(record => record.projectId === p.id)} title={data.records.some(record => record.projectId === p.id) ? (data.records.some(record => record.projectId === p.id && !record.deletedAt) ? '案件仍有調查紀錄' : '刪除紀錄保護期尚未滿 1 小時') : '刪除空案件，並一併永久刪除雲端資料'} onClick={() => deleteEmptyProject(p)}>刪除案件</button>}</div></div>)}</div> : <div className="empty-panel"><h3>{showArchivedProjects ? '目前沒有已封存案件' : '目前還沒有案件'}</h3><p>{showArchivedProjects ? '已封存的案件會顯示在這裡，可隨時還原。' : '按「建立案件」新增第一個調查行程。'}</p></div>}
         </>}
 
         {page === 'zones' && <><div className="page-heading"><div><div className="eyebrow">PROJECT ZONES</div><h1>{selectedProject?.name ?? '案件分區'}</h1><p>選擇分區後，才能新增該分區的調查紀錄。</p></div><button className="outline-button" onClick={() => setPage('projects')}>← 返回案件</button></div>
