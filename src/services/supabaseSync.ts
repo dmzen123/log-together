@@ -845,7 +845,7 @@ export async function downloadSupabaseTrack(trackId: string): Promise<{ track: G
   return { track, pointCount }
 }
 
-export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}, existingRecordUpdatedAtById: Record<string, string> = {}): Promise<RemoteWorkspace> {
+export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [], excludedTrackIds: string[] = [], existingPhotoIds: string[] = [], existingGpsPointIdsByTrack: Record<string, string[]> = {}, existingRecordVersionsById: Record<string, { updatedAt: string; deletedAt?: string }> = {}): Promise<RemoteWorkspace> {
   const excludedIds = [...new Set(excludedProjectIds.filter(Boolean))]
   const exclusion = excludedIds.length ? '&project_id=not.in.' + encodeURIComponent('(' + excludedIds.join(',') + ')') : ''
   const excludedTracks = [...new Set(excludedTrackIds.filter(Boolean))]
@@ -864,7 +864,10 @@ export async function downloadSupabaseWorkspace(excludedProjectIds: string[] = [
   const observationIds = observationMetaRows.map(row => String(row.id))
   // Existing unchanged observations need only a lightweight version check; fetch full fields only for new or changed records.
   const changedObservationIds = observationMetaRows
-    .filter(row => existingRecordUpdatedAtById[String(row.id)] !== String(row.updated_at))
+    .filter(row => {
+      const local = existingRecordVersionsById[String(row.id)]
+      return !local || local.updatedAt !== String(row.updated_at) || (local.deletedAt ?? null) !== (row.deleted_at ? String(row.deleted_at) : null)
+    })
     .map(row => String(row.id))
   const changedObservationRows: JsonRow[] = []
   for (let offset = 0; offset < changedObservationIds.length; offset += 100) {
