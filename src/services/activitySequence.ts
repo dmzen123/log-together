@@ -19,12 +19,12 @@ export function nextActivitySequence(): ActivitySequence {
       localStorage.setItem(DEVICE_KEY, deviceId)
     }
     const previous = Number(localStorage.getItem(SEQUENCE_KEY) ?? '0')
-    const sequenceNo = (Number.isSafeInteger(previous) && previous > 0 ? previous : 0) + 1
-    localStorage.setItem(SEQUENCE_KEY, String(sequenceNo))
-    return { deviceId, sequenceNo }
+    const deviceSequenceNo = (Number.isSafeInteger(previous) && previous > 0 ? previous : 0) + 1
+      localStorage.setItem(SEQUENCE_KEY, String(deviceSequenceNo))
+      return { deviceId, deviceSequenceNo }
   } catch {
     if (!fallbackDeviceId) fallbackDeviceId = makeId()
     fallbackSequence += 1
-    return { deviceId: fallbackDeviceId, sequenceNo: fallbackSequence }
+    return { deviceId: fallbackDeviceId, deviceSequenceNo: fallbackSequence }
   }
 }
