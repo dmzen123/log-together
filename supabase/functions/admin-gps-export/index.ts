@@ -62,6 +62,114 @@ async function requireAdmin(req: Request): Promise<{ userId: string }> {
   return { userId: user.id };
 }
 
+
+
+async function listAllProjects() {
+  const [projects, memberships, zones] = await Promise.all([
+    allRows("/rest/v1/projects?select=*&order=created_at.desc,id.asc"),
+    allRows("/rest/v1/project_members?removed_at=is.null&select=project_id,user_id,membership_role&order=project_id.asc,user_id.asc"),
+    allRows("/rest/v1/zones?select=*&order=project_id.asc,sort_order.asc,id.asc"),
+  ]);
+  const userIds = [...new Set(memberships.map(row => String(row.user_id)))];
+  const profiles: Array<{ user_id: string; nickname: string }> = [];
+  for (let offset = 0; offset < userIds.length; offset += 100) {
+    const ids = userIds.slice(offset, offset + 100);
+    if (!ids.length) continue;
+    const response = await serviceRequest("/rest/v1/user_profiles?select=user_id,nickname&user_id=in." + encodeURIComponent("(" + ids.join(",") + ")"));
+    profiles.push(...await response.json() as Array<{ user_id: string; nickname: string }>);
+  }
+  const nicknameById = new Map(profiles.map(profile => [profile.user_id, profile.nickname]));
+  return projects.map(project => {
+    const members = memberships.filter(member => String(member.project_id) === String(project.id));
+    return {
+      id: String(project.id), name: String(project.name), startDate: String(project.start_date),
+      endDate: String(project.end_date), description: String(project.description ?? ""),
+      status: String(project.status), createdAt: String(project.created_at),
+      archivedAt: project.archived_at ? String(project.archived_at) : null,
+      creatorUserId: String(project.creator_user_id),
+      zones: zones.filter(zone => String(zone.project_id) === String(project.id)).map(zone => ({
+        id: String(zone.id), name: String(zone.name), sortOrder: Number(zone.sort_order ?? 0),
+      })),
+      members: members.map(member => nicknameById.get(String(member.user_id)) ?? "未命名成員"),
+      memberAccounts: members.map(member => ({
+        userId: String(member.user_id), nickname: nicknameById.get(String(member.user_id)) ?? "未命名成員",
+        role: String(member.membership_role),
+      })),
+    };
+  });
+}
+
+async function loadProjectExport(projectId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(projectId)) throw new Error("Invalid project_id");
+  const encodedId = encodeURIComponent(projectId);
+  const [projectRows, zoneRows, memberRows, observationRows] = await Promise.all([
+    serviceRequest("/rest/v1/projects?id=eq." + encodedId + "&select=*&limit=1").then(response => response.json()),
+    allRows("/rest/v1/zones?project_id=eq." + encodedId + "&select=*&order=sort_order.asc,id.asc"),
+    allRows("/rest/v1/project_members?project_id=eq." + encodedId + "&removed_at=is.null&select=project_id,user_id,membership_role"),
+    allRows("/rest/v1/observations?project_id=eq." + encodedId + "&deleted_at=is.null&select=*&order=observed_at.asc,id.asc"),
+  ]) as [Array<Record<string, unknown>>, Array<Record<string, unknown>>, Array<Record<string, unknown>>, Array<Record<string, unknown>>];
+  if (!projectRows.length) throw new Error("Project not found");
+  const userIds = [...new Set(memberRows.map(row => String(row.user_id)))];
+  const profiles: Array<{ user_id: string; nickname: string }> = [];
+  for (let offset = 0; offset < userIds.length; offset += 100) {
+    const ids = userIds.slice(offset, offset + 100);
+    if (!ids.length) continue;
+    const response = await serviceRequest("/rest/v1/user_profiles?select=user_id,nickname&user_id=in." + encodeURIComponent("(" + ids.join(",") + ")"));
+    profiles.push(...await response.json() as Array<{ user_id: string; nickname: string }>);
+  }
+  const nicknameById = new Map(profiles.map(profile => [profile.user_id, profile.nickname]));
+  const row = projectRows[0];
+  const project = {
+    id: String(row.id), name: String(row.name), startDate: String(row.start_date), endDate: String(row.end_date),
+    description: String(row.description ?? ""), status: String(row.status), createdAt: String(row.created_at),
+    archivedAt: row.archived_at ? String(row.archived_at) : undefined, creatorUserId: String(row.creator_user_id),
+    zones: zoneRows.map(zone => ({ id: String(zone.id), name: String(zone.name), sortOrder: Number(zone.sort_order ?? 0) })),
+    members: memberRows.map(member => nicknameById.get(String(member.user_id)) ?? "未命名成員"),
+    memberAccounts: memberRows.map(member => ({
+      userId: String(member.user_id), nickname: nicknameById.get(String(member.user_id)) ?? "未命名成員",
+      role: String(member.membership_role),
+    })),
+  };
+  const records = observationRows.map(observation => ({
+    id: String(observation.id), projectId: String(observation.project_id), zoneId: String(observation.zone_id),
+    authorUserId: String(observation.creator_user_id), authorNicknameSnapshot: String(observation.creator_nickname_snapshot ?? ""),
+    species: String(observation.species_name_snapshot ?? ""), count: Number(observation.count_value ?? 1),
+    latitude: observation.latitude === null ? null : Number(observation.latitude),
+    longitude: observation.longitude === null ? null : Number(observation.longitude),
+    gpsAccuracyM: observation.gps_accuracy_m === null ? null : Number(observation.gps_accuracy_m),
+    altitudeM: observation.altitude_m === null ? null : Number(observation.altitude_m),
+    altitudeRange: String(observation.altitude_range ?? ""), direction: String(observation.direction ?? ""),
+    observedAt: String(observation.observed_at), habitat: String(observation.habitat_value ?? ""),
+    behavior: String(observation.behavior_value ?? ""), notes: String(observation.notes ?? ""),
+    createdAt: String(observation.created_at), updatedAt: String(observation.updated_at),
+  }));
+  const observationIds = records.map(record => record.id);
+  const photoRows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < observationIds.length; offset += 100) {
+    const ids = observationIds.slice(offset, offset + 100);
+    const response = await serviceRequest("/rest/v1/observation_photos?select=id,observation_id,object_key,mime_type,file_size_bytes,created_at&observation_id=in." + encodeURIComponent("(" + ids.join(",") + ")"));
+    photoRows.push(...await response.json() as Array<Record<string, unknown>>);
+  }
+  const photos = [];
+  for (const photo of photoRows) {
+    const objectKey = String(photo.object_key ?? "");
+    if (!objectKey) throw new Error("Photo object key missing");
+    const signedResponse = await serviceRequest(
+      "/storage/v1/object/sign/observation-photos/" + objectKey.split("/").map(encodeURIComponent).join("/"),
+      { method: "POST", body: JSON.stringify({ expiresIn: 300 }) },
+    );
+    const signed = await signedResponse.json() as { signedURL?: string };
+    if (!signed.signedURL) throw new Error("Could not create photo download URL");
+    const signedUrl = signed.signedURL.startsWith("http") ? signed.signedURL : SUPABASE_URL + "/storage/v1" + signed.signedURL;
+    photos.push({
+      id: String(photo.id), observationId: String(photo.observation_id), signedUrl,
+      mimeType: String(photo.mime_type ?? "image/jpeg"), fileSizeBytes: Number(photo.file_size_bytes ?? 0),
+      createdAt: String(photo.created_at),
+    });
+  }
+  return { project, records, photos };
+}
+
 async function listAllTracks() {
   const tracks: Array<Record<string, unknown>> = [];
   for (let offset = 0; offset < 1000000; offset += PAGE_SIZE) {
@@ -125,8 +233,14 @@ Deno.serve(async (req: Request) => {
 
   try {
     await requireAdmin(req);
-    const body = await req.json() as { action?: string; track_id?: string; offset?: number };
+    const body = await req.json() as { action?: string; track_id?: string; offset?: number; project_id?: string };
     if (body.action === "list") return json({ tracks: await listAllTracks() });
+    if (body.action === "projects") return json({ projects: await listAllProjects() });
+    if (body.action === "project_export") {
+      const projectId = typeof body.project_id === "string" ? body.project_id : "";
+      if (!projectId) return json({ error: "project_id is required" }, 400);
+      return json(await loadProjectExport(projectId));
+    }
     if (body.action === "points") {
       const trackId = typeof body.track_id === "string" ? body.track_id : "";
       const offset = Number.isSafeInteger(body.offset) && Number(body.offset) >= 0 ? Number(body.offset) : 0;
