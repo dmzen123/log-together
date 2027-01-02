@@ -26,12 +26,7 @@ export default function GodModePanel({ onClose }: Props) {
   useEffect(() => {
     if (!token) return
     refresh().catch(e => { setError(e instanceof Error ? e.message : '讀取帳號失敗'); setToken('') })
-    const timer = window.setInterval(() => {
-      godModeAction(token, 'session-check').catch(() => {
-        setToken(''); setAccounts([]); setError('上帝模式已逾時，請重新輸入憑證')
-      })
-    }, 60_000)
-    return () => window.clearInterval(timer)
+    return undefined
   }, [token])
 
   async function run(task: () => Promise<void>) {
@@ -44,7 +39,8 @@ export default function GodModePanel({ onClose }: Props) {
     await run(async () => {
       const result = await initializeGodMode()
       setGenerated(result.credential)
-      setMessage('初次設定完成。請先妥善保存憑證；離開此畫面後不會再次顯示。')
+      setRotationId((result as {rotationId?:string}).rotationId || '')
+      setMessage('已產生首次憑證。請先保存並確認，確認前上帝模式尚未啟用。')
     })
   }
   async function login() {
@@ -113,7 +109,7 @@ export default function GodModePanel({ onClose }: Props) {
             <button className="auth-submit" disabled={!confirmedSaved || busy} onClick={confirmRotation}>確認保存並啟用新憑證</button>
             <p className="god-help">未確認前舊憑證仍有效；新憑證準備程序 30 分鐘後逾時。</p>
           </>}
-          {!rotationId && <button className="auth-submit" onClick={()=>{setGenerated('');setMessage('憑證已建立。請使用剛才保存的憑證登入上帝模式。')}}>我已安全保存，繼續</button>}
+          {!rotationId && <><label className="god-check"><input type="checkbox" checked={confirmedSaved} onChange={e=>setConfirmedSaved(e.target.checked)}/> 我已將首次憑證保存至安全位置，並確認可以取回。</label><button className="auth-submit" disabled={!confirmedSaved || busy} onClick={()=>run(async()=>{await godModeAction('', 'initialize-confirm',{rotationId});setGenerated('');setMessage('上帝模式已啟用，請使用剛才保存的憑證登入。')})}>確認保存並啟用上帝模式</button></>}
         </div>
       </>}
       {token && <>
