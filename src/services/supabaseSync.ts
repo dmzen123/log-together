@@ -365,9 +365,10 @@ export function createSupabaseSyncTransport(userId: string): SyncTransport {
                 if (!await isProjectMember(projectId)) {
                   throw new Error('雲端資料已不存在或目前帳號已失去存取權')
                 }
-                // The caller is still an authorized member, so RLS is not
-                // hiding this row. A missing row means this exact delete is
-                // already satisfied; do not retry it forever or recreate it.
+                // This observation was created and deleted before its first
+                // sync. Preserve its sequence evidence by uploading a tombstone
+                // row (deleted_at is already present in the queued payload).
+                await upsert('observations', observationRow(p as unknown as SurveyRecord, userId))
               } else {
                 throw new Error('無法確認刪除紀錄所屬案件；為避免誤刪，保留待同步。')
               }
