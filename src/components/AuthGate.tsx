@@ -23,7 +23,8 @@ export default function AuthGate() {
   const [hiddenGestureArmed, setHiddenGestureArmed] = useState(false)
   const holdTimer = useRef<number | null>(null)
   const armedTimer = useRef<number | null>(null)
-  const holdTriggered = useRef(false)\n  const loginForm = useRef<HTMLFormElement | null>(null)
+  const holdTriggered = useRef(false)
+  const loginForm = useRef<HTMLFormElement | null>(null)
 
   useEffect(() => {
     if (!isAuthConfigured) return
